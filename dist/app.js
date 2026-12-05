@@ -3,6 +3,7 @@ import {icon} from './icons.js';
 import {chartState} from './chart.js';
 import {sidebar,overview,library,historyView,progress,libraryResults,historyResults,ranked,tile,star,act,opts,search,empty} from './views.js';
 import * as aws from './cloud.js';
+import {parseBackup,downloadBackup} from './backup.js';
 
 const $=s=>document.querySelector(s),dialog=$('#dialog'),main=$('#main');
 const read=(key,fallback)=>{const v=localStorage.getItem(key);return v===null?fallback:JSON.parse(v)};
@@ -154,10 +155,24 @@ function settings(){
  const signed=!!aws.signedIn(),cfg=aws.config();
  const state=signed?'Connected to your private AWS journal.':cfg?'Your AWS backend is ready to sign in.':'Workouts are saved in this browser on this device.';
  const actions=signed?act('sync','Refresh from AWS','button','cloud')+(devices().length?act('import','Copy device workouts','button','copy'):'')+act('signout','Sign out','button'):cfg?act('signin','Sign in to AWS','button green','cloud'):'';
- open('Settings','<section class="section-block"><div class="card-head"><div><h3>Weight unit</h3><p class="note">Applies to workout entries and charts.</p></div><div class="switcher">'+['kg','lb'].map(u=>act('unit',u,unit()===u?'on':'','',u)).join('')+'</div></div></section><section class="section-block"><h3>Workout storage</h3><p class="note account-state">'+state+'</p><div class="button-group">'+actions+'</div></section><section class="section-block"><h3>Connect DynamoDB</h3><p class="note">Deploy the tracker stack in your AWS Console. It creates the database, sign-in, and protected API. Open the stack’s ConnectTracker output to connect this browser.</p><div class="button-group"><a class="button" href="./setform-stack.json" download>Download AWS template</a><a class="button" target="_blank" rel="noopener" href="https://ap-south-1.console.aws.amazon.com/cloudformation/home?region=ap-south-1#/stacks/create/template">Open CloudFormation</a></div><details><summary>Console setup steps</summary><ol class="note"><li>Choose a region and upload the downloaded template in Create stack.</li><li>Name the stack and enter your email for your private sign-in invitation. Use this site origin <code>'+h(location.origin)+'</code> for SiteOrigin.</li><li>Review the capacity limits, optional billing alert, and IAM resources. Create the stack.</li><li>Open Outputs, then ConnectTracker. Sign in with the temporary password from AWS.</li></ol></details><details><summary>Paste a connection link</summary><label class="field">ConnectTracker URL<input id="setup-url" type="url" placeholder="https://…"></label>'+act('paste-setup','Review connection','button')+'</details></section>','', 'settings');
+ open('Settings','<section class="section-block"><div class="card-head"><div><h3>Weight unit</h3><p class="note">Applies to workout entries and charts.</p></div><div class="switcher">'+['kg','lb'].map(u=>act('unit',u,unit()===u?'on':'','',u)).join('')+'</div></div></section><section class="section-block"><h3>Workout storage</h3><p class="note account-state">'+state+'</p><div class="button-group">'+actions+'</div></section><section class="section-block"><h3>Connect DynamoDB</h3><p class="note">Deploy the tracker stack in your AWS Console. It creates the database, sign-in, and protected API. Open the stack’s ConnectTracker output to connect this browser.</p><div class="button-group"><a class="button" href="./setform-stack.json" download>Download AWS template</a><a class="button" target="_blank" rel="noopener" href="https://ap-south-1.console.aws.amazon.com/cloudformation/home?region=ap-south-1#/stacks/create/template">Open CloudFormation</a></div><details><summary>Console setup steps</summary><ol class="note"><li>Choose a region and upload the downloaded template in Create stack.</li><li>Name the stack and enter your email for your private sign-in invitation. Use this site origin <code>'+h(location.origin)+'</code> for SiteOrigin.</li><li>Review the capacity limits, optional billing alert, and IAM resources. Create the stack.</li><li>Open Outputs, then ConnectTracker. Sign in with the temporary password from AWS.</li></ol></details><details><summary>Paste a connection link</summary><label class="field">ConnectTracker URL<input id="setup-url" type="url" placeholder="https://…"></label>'+act('paste-setup','Review connection','button')+'</details></section>',act('backup','Workout backup','button','book'), 'settings');
 }
 function reviewSetup(c){
  setup=c;open('Connect your AWS backend','<p>Use this Cognito sign-in and API for your journal. Your device workouts stay available separately until you copy them.</p><p class="note section-gap">'+h(c.domain)+'<br>'+h(c.api)+'</p>',act('close','Cancel','button')+act('connect','Connect and sign in','button green','cloud'),'setup');
+}
+function backup(){
+ open('Workout backup','<section class="section-block"><h3>Download workouts</h3><p class="note">Save the '+live.length+' workouts in your personal journal as a JSON file.</p>'+act('export-backup','Download backup','button','book')+'</section><section class="section-block"><h3>Restore to this device</h3><p class="note">Choose a Setform backup to add its saved workouts to this browser. Existing workouts are kept. You can copy restored workouts to AWS from Settings after signing in.</p><label class="field">Backup file<input id="backup-file" type="file" accept=".json,application/json"></label>'+act('restore-backup','Restore workouts','button','copy')+'</section>',act('settings','Back to settings','button'),'backup');
+}
+async function restoreBackup(){
+ const file=$('#backup-file').files[0];if(!file)throw Error('Choose a Setform backup first.');
+ if(file.size>16*1024*1024)throw Error('Choose a backup smaller than 16 MB.');
+ const records=parseBackup(await file.text());let count=0;
+ for(const w of records){
+   const key='setform.workout.'+w.id;if(localStorage.getItem(key)!==null)continue;
+   write(key,{...w,revision:1,mutation:crypto.randomUUID()});count++;
+ }
+ if(!aws.signedIn()){live=devices();showSample=false;prefs.sample=false;savePrefs()}
+ render();backup();flash(count+' workout'+(count===1?'':'s')+' restored to this device.');
 }
 async function doImport(){
  const already=new Set(live.map(w=>w.id));let n=0;
@@ -190,6 +205,7 @@ async function action(a,v){
  case 'paste-setup':reviewSetup(aws.connectionLink($('#setup-url').value));break;case 'connect':aws.useConfig(setup);await aws.signIn();break;
  case 'import':open('Copy device workouts?','<p>Copy the '+devices().length+' personal workouts stored on this device into the signed-in AWS journal? Existing workout IDs are skipped.</p>',act('settings','Cancel','button')+act('import-now','Copy workouts','button green'),'confirm');break;
  case 'import-now':await doImport();break;
+ case 'backup':backup();break;case 'export-backup':downloadBackup(live,dateKey());break;case 'restore-backup':await restoreBackup();break;
  }
 }
 document.addEventListener('click',async event=>{
