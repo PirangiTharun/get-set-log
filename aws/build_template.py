@@ -1,5 +1,6 @@
 """Build the self-contained CloudFormation template downloadable in Settings."""
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,9 +24,10 @@ def resource(kind, **props):
 
 stack_id = {"Fn::Select": [2, {"Fn::Split": ["/", ref("AWS::StackId")]}]}
 unique_name = {"Fn::Join": ["", ["setform-", stack_id]]}
+site_url = {"Fn::Sub": "${SiteOrigin}${SitePath}"}
 log_name = {"Fn::Join": ["", ["/aws/lambda/", unique_name]]}
 domain_url = sub("https://${Domain}.auth.${AWS::Region}.amazoncognito.com")
-site_origin = "https://setform-training-journal-tharun.twiggyhazel8.chatgpt.site"
+site_origin, site_path = sys.argv[1:] or ["https://setform-training-journal-tharun.twiggyhazel8.chatgpt.site", "/"]
 r = {}
 r["Workouts"] = resource("DynamoDB::Table", BillingMode="PAY_PER_REQUEST",
     AttributeDefinitions=[{"AttributeName": name, "AttributeType": "S"} for name in ["owner", "id"]],
@@ -43,7 +45,7 @@ r["Client"] = resource("Cognito::UserPoolClient", UserPoolId=ref("Pool"), Client
     GenerateSecret=False, AllowedOAuthFlowsUserPoolClient=True, AllowedOAuthFlows=["code"],
     AllowedOAuthScopes=["openid"], SupportedIdentityProviders=["COGNITO"],
     PreventUserExistenceErrors="ENABLED", EnableTokenRevocation=True,
-    CallbackURLs=[sub("${SiteOrigin}/")], LogoutURLs=[sub("${SiteOrigin}/")], AccessTokenValidity=60,
+    CallbackURLs=[site_url], LogoutURLs=[site_url], AccessTokenValidity=60,
     IdTokenValidity=60, RefreshTokenValidity=7, TokenValidityUnits={"AccessToken":"minutes","IdToken":"minutes","RefreshToken":"days"})
 r["Owner"] = resource("Cognito::UserPoolUser", UserPoolId=ref("Pool"), Username=ref("OwnerEmail"),
     DesiredDeliveryMediums=["EMAIL"], UserAttributes=[{"Name":"email","Value":ref("OwnerEmail")},{"Name":"email_verified","Value":"true"}])
@@ -85,6 +87,7 @@ template = {
   "Parameters":{
     "OwnerEmail":{"Type":"String","AllowedPattern":r"^[^\s@]+@[^\s@]+\.[^\s@]+$","Description":"Your email for the private sign-in invitation and optional billing alert."},
     "SiteOrigin":{"Type":"String","Default":site_origin,"AllowedPattern":r"^https://[A-Za-z0-9.-]+$","Description":"Exact HTTPS origin of your Setform site, without a trailing slash."},
+    "SitePath":{"Type":"String","Default":site_path,"AllowedPattern":r"^/(?:[A-Za-z0-9_.-]+/)*$","Description":"Setform path, including both slashes. Use / for a root site or /repository-name/ for GitHub project Pages."},
     "EnableBillingAlert":{"Type":"String","AllowedValues":["yes","no"],"Default":"yes","Description":"Email an alert based on total AWS account spending. Choose no if you already monitor your AWS budget."},
     "MonthlyAlertUSD":{"Type":"Number","Default":5,"MinValue":1,"Description":"Account-wide monthly budget in USD. AWS sends an email above 80 percent. This does not stop spending."}
   },
@@ -92,7 +95,7 @@ template = {
   "Resources":r,
   "Outputs":{
     "ConnectTracker":{"Description":"Open this link to connect your browser to the protected API.",
-      "Value":{"Fn::Sub":["${SiteOrigin}/#api=${Endpoint}&domain=${Login}&client=${Client}",{"Endpoint":attr("Api","ApiEndpoint"),"Login":domain_url}]}},
+      "Value":{"Fn::Sub":["${SiteOrigin}${SitePath}#api=${Endpoint}&domain=${Login}&client=${Client}",{"Endpoint":attr("Api","ApiEndpoint"),"Login":domain_url}]}},
     "WorkoutTable":{"Value":ref("Workouts")},"UserPoolId":{"Value":ref("Pool")},"ApiEndpoint":{"Value":attr("Api","ApiEndpoint")}
   }
 }

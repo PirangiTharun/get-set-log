@@ -9,9 +9,15 @@
     },
     "SiteOrigin": {
       "Type": "String",
-      "Default": "https://setform-training-journal-tharun.twiggyhazel8.chatgpt.site",
+      "Default": "https://pirangitharun.github.io",
       "AllowedPattern": "^https://[A-Za-z0-9.-]+$",
       "Description": "Exact HTTPS origin of your Setform site, without a trailing slash."
+    },
+    "SitePath": {
+      "Type": "String",
+      "Default": "/get-set-log/",
+      "AllowedPattern": "^/(?:[A-Za-z0-9_.-]+/)*$",
+      "Description": "Setform path, including both slashes. Use / for a root site or /repository-name/ for GitHub project Pages."
     },
     "EnableBillingAlert": {
       "Type": "String",
@@ -180,12 +186,12 @@
         "EnableTokenRevocation": true,
         "CallbackURLs": [
           {
-            "Fn::Sub": "${SiteOrigin}/"
+            "Fn::Sub": "${SiteOrigin}${SitePath}"
           }
         ],
         "LogoutURLs": [
           {
-            "Fn::Sub": "${SiteOrigin}/"
+            "Fn::Sub": "${SiteOrigin}${SitePath}"
           }
         ],
         "AccessTokenValidity": 60,
@@ -577,7 +583,7 @@
       "Description": "Open this link to connect your browser to the protected API.",
       "Value": {
         "Fn::Sub": [
-          "${SiteOrigin}/#api=${Endpoint}&domain=${Login}&client=${Client}",
+          "${SiteOrigin}${SitePath}#api=${Endpoint}&domain=${Login}&client=${Client}",
           {
             "Endpoint": {
               "Fn::GetAtt": [

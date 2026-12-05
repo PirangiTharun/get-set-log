@@ -23,7 +23,7 @@ export async function endSession(){
 }
 const to64=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 const random=()=>to64(crypto.getRandomValues(new Uint8Array(32)));
-const redirect=()=>location.origin+'/';
+export const redirect=()=>new URL('./',location.href).href;
 export async function signIn(){
  const c=config(),code=random(),state=random(),digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code));
  sessionStorage.setItem(FLOW,JSON.stringify({code,state,at:Date.now()}));
