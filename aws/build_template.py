@@ -76,11 +76,39 @@ r["Permission"] = resource("Lambda::Permission", FunctionName=ref("Function"), A
 r["Stage"] = resource("ApiGatewayV2::Stage", ApiId=ref("Api"), StageName="$default", AutoDeploy=True,
     DefaultRouteSettings={"ThrottlingRateLimit":2,"ThrottlingBurstLimit":5})
 r["Stage"]["DependsOn"] = ["ReadRoute","WriteRoute","Permission"]
+pause_topic = ref("BudgetPauseTopic")
+r["BudgetPauseTopic"] = resource("SNS::Topic")
+r["BudgetPausePolicy"] = resource("SNS::TopicPolicy", Topics=[pause_topic], PolicyDocument={
+    "Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"budgets.amazonaws.com"},
+        "Action":"sns:Publish","Resource":pause_topic,"Condition":{
+            "StringEquals":{"aws:SourceAccount":ref("AWS::AccountId")},
+            "ArnLike":{"aws:SourceArn":sub("arn:${AWS::Partition}:budgets::${AWS::AccountId}:*")}}}]})
+r["BudgetPauseRole"] = resource("IAM::Role", AssumeRolePolicyDocument={"Version":"2012-10-17","Statement":[
+    {"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]},
+    ManagedPolicyArns=[sub("arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole")],
+    Policies=[{"PolicyName":"PauseWorkoutFunction","PolicyDocument":{"Version":"2012-10-17","Statement":[
+        {"Effect":"Allow","Action":"lambda:PutFunctionConcurrency","Resource":attr("Function","Arn")}]}}])
+r["BudgetPauseFunction"] = resource("Lambda::Function", Handler="index.handler", Runtime="python3.13",
+    Timeout=10, MemorySize=128, Role=attr("BudgetPauseRole","Arn"),
+    Environment={"Variables":{"WORKOUT_FUNCTION":ref("Function"),"BUDGET_TOPIC":pause_topic}},
+    Code={"ZipFile":(ROOT/"aws/budget_pause.py").read_text(encoding="utf-8")})
+r["BudgetPausePermission"] = resource("Lambda::Permission", FunctionName=ref("BudgetPauseFunction"),
+    Action="lambda:InvokeFunction", Principal="sns.amazonaws.com", SourceArn=pause_topic)
+r["BudgetPauseSubscription"] = resource("SNS::Subscription", TopicArn=pause_topic, Protocol="lambda",
+    Endpoint=attr("BudgetPauseFunction","Arn"))
+r["BudgetPauseSubscription"]["DependsOn"]="BudgetPausePermission"
+for logical_id in list(r):
+    if logical_id.startswith("BudgetPause"):
+        r[logical_id]["Condition"]="EnableAlert"
 r["BillingAlert"] = resource("Budgets::Budget", Budget={"BudgetName":unique_name,
     "BudgetType":"COST","TimeUnit":"MONTHLY","BudgetLimit":{"Amount":ref("MonthlyAlertUSD"),"Unit":"USD"}},
     NotificationsWithSubscribers=[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN",
-        "Threshold":80,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"Address":ref("OwnerEmail"),"SubscriptionType":"EMAIL"}]}])
+        "Threshold":80,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"Address":ref("OwnerEmail"),"SubscriptionType":"EMAIL"}]},
+    {"Fn::If":["EnablePause",{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN",
+        "Threshold":100,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"Address":pause_topic,"SubscriptionType":"SNS"},
+        {"Address":ref("OwnerEmail"),"SubscriptionType":"EMAIL"}]},ref("AWS::NoValue")]}])
 r["BillingAlert"]["Condition"]="EnableAlert"
+r["BillingAlert"]["DependsOn"]=["BudgetPausePolicy","BudgetPauseSubscription"]
 template = {
   "AWSTemplateFormatVersion":"2010-09-09",
   "Description":"Setform personal gym tracker. Private Cognito sign-in, throttled HTTP API, Lambda, and a capacity-limited DynamoDB table. The workout table is retained on stack deletion.",
@@ -89,14 +117,17 @@ template = {
     "SiteOrigin":{"Type":"String","Default":site_origin,"AllowedPattern":r"^https://[A-Za-z0-9.-]+$","Description":"Exact HTTPS origin of your Setform site, without a trailing slash."},
     "SitePath":{"Type":"String","Default":site_path,"AllowedPattern":r"^/(?:[A-Za-z0-9_.-]+/)*$","Description":"Setform path, including both slashes. Use / for a root site or /repository-name/ for GitHub project Pages."},
     "EnableBillingAlert":{"Type":"String","AllowedValues":["yes","no"],"Default":"yes","Description":"Email an alert based on total AWS account spending. Choose no if you already monitor your AWS budget."},
-    "MonthlyAlertUSD":{"Type":"Number","Default":5,"MinValue":1,"Description":"Account-wide monthly budget in USD. AWS sends an email above 80 percent. This does not stop spending."}
+    "EnableBudgetPause":{"Type":"String","AllowedValues":["yes","no"],"Default":"yes","Description":"Pause workout sync above the monthly budget when billing alerts are enabled. Resume manually in Lambda."},
+    "MonthlyAlertUSD":{"Type":"Number","Default":5,"MinValue":1,"Description":"Account-wide monthly budget in USD. Billing data can arrive after spending exceeds this amount."}
   },
-  "Conditions":{"EnableAlert":{"Fn::Equals":[ref("EnableBillingAlert"),"yes"]}},
+  "Conditions":{"EnableAlert":{"Fn::Equals":[ref("EnableBillingAlert"),"yes"]},
+    "EnablePause":{"Fn::And":[{"Condition":"EnableAlert"},{"Fn::Equals":[ref("EnableBudgetPause"),"yes"]}]}},
   "Resources":r,
   "Outputs":{
     "ConnectTracker":{"Description":"Open this link to connect your browser to the protected API.",
       "Value":{"Fn::Sub":["${SiteOrigin}${SitePath}#api=${Endpoint}&domain=${Login}&client=${Client}",{"Endpoint":attr("Api","ApiEndpoint"),"Login":domain_url}]}},
-    "WorkoutTable":{"Value":ref("Workouts")},"UserPoolId":{"Value":ref("Pool")},"ApiEndpoint":{"Value":attr("Api","ApiEndpoint")}
+    "WorkoutTable":{"Value":ref("Workouts")},"WorkoutFunction":{"Value":ref("Function")},
+    "UserPoolId":{"Value":ref("Pool")},"ApiEndpoint":{"Value":attr("Api","ApiEndpoint")}
   }
 }
 (ROOT/"dist/setform-stack.json").write_text(json.dumps(template,indent=2)+"\n",encoding="utf-8")

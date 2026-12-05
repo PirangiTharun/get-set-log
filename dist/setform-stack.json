@@ -28,11 +28,20 @@
       "Default": "yes",
       "Description": "Email an alert based on total AWS account spending. Choose no if you already monitor your AWS budget."
     },
+    "EnableBudgetPause": {
+      "Type": "String",
+      "AllowedValues": [
+        "yes",
+        "no"
+      ],
+      "Default": "yes",
+      "Description": "Pause workout sync above the monthly budget when billing alerts are enabled. Resume manually in Lambda."
+    },
     "MonthlyAlertUSD": {
       "Type": "Number",
       "Default": 5,
       "MinValue": 1,
-      "Description": "Account-wide monthly budget in USD. AWS sends an email above 80 percent. This does not stop spending."
+      "Description": "Account-wide monthly budget in USD. Billing data can arrive after spending exceeds this amount."
     }
   },
   "Conditions": {
@@ -42,6 +51,21 @@
           "Ref": "EnableBillingAlert"
         },
         "yes"
+      ]
+    },
+    "EnablePause": {
+      "Fn::And": [
+        {
+          "Condition": "EnableAlert"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "EnableBudgetPause"
+            },
+            "yes"
+          ]
+        }
       ]
     }
   },
@@ -522,6 +546,152 @@
         "Permission"
       ]
     },
+    "BudgetPauseTopic": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {},
+      "Condition": "EnableAlert"
+    },
+    "BudgetPausePolicy": {
+      "Type": "AWS::SNS::TopicPolicy",
+      "Properties": {
+        "Topics": [
+          {
+            "Ref": "BudgetPauseTopic"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "budgets.amazonaws.com"
+              },
+              "Action": "sns:Publish",
+              "Resource": {
+                "Ref": "BudgetPauseTopic"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:budgets::${AWS::AccountId}:*"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "Condition": "EnableAlert"
+    },
+    "BudgetPauseRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "PauseWorkoutFunction",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "lambda:PutFunctionConcurrency",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Function",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "Condition": "EnableAlert"
+    },
+    "BudgetPauseFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "Handler": "index.handler",
+        "Runtime": "python3.13",
+        "Timeout": 10,
+        "MemorySize": 128,
+        "Role": {
+          "Fn::GetAtt": [
+            "BudgetPauseRole",
+            "Arn"
+          ]
+        },
+        "Environment": {
+          "Variables": {
+            "WORKOUT_FUNCTION": {
+              "Ref": "Function"
+            },
+            "BUDGET_TOPIC": {
+              "Ref": "BudgetPauseTopic"
+            }
+          }
+        },
+        "Code": {
+          "ZipFile": "\"\"\"Pause workout processing after an AWS Budgets notification.\"\"\"\nimport os\n\nimport boto3\n\n\ndef handler(event, context):\n    topic = os.environ[\"BUDGET_TOPIC\"]\n    if not any(record.get(\"Sns\", {}).get(\"TopicArn\") == topic for record in event.get(\"Records\", [])):\n        return\n    boto3.client(\"lambda\").put_function_concurrency(\n        FunctionName=os.environ[\"WORKOUT_FUNCTION\"], ReservedConcurrentExecutions=0\n    )\n"
+        }
+      },
+      "Condition": "EnableAlert"
+    },
+    "BudgetPausePermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "BudgetPauseFunction"
+        },
+        "Action": "lambda:InvokeFunction",
+        "Principal": "sns.amazonaws.com",
+        "SourceArn": {
+          "Ref": "BudgetPauseTopic"
+        }
+      },
+      "Condition": "EnableAlert"
+    },
+    "BudgetPauseSubscription": {
+      "Type": "AWS::SNS::Subscription",
+      "Properties": {
+        "TopicArn": {
+          "Ref": "BudgetPauseTopic"
+        },
+        "Protocol": "lambda",
+        "Endpoint": {
+          "Fn::GetAtt": [
+            "BudgetPauseFunction",
+            "Arn"
+          ]
+        }
+      },
+      "DependsOn": "BudgetPausePermission",
+      "Condition": "EnableAlert"
+    },
     "BillingAlert": {
       "Type": "AWS::Budgets::Budget",
       "Properties": {
@@ -572,10 +742,44 @@
                 "SubscriptionType": "EMAIL"
               }
             ]
+          },
+          {
+            "Fn::If": [
+              "EnablePause",
+              {
+                "Notification": {
+                  "NotificationType": "ACTUAL",
+                  "ComparisonOperator": "GREATER_THAN",
+                  "Threshold": 100,
+                  "ThresholdType": "PERCENTAGE"
+                },
+                "Subscribers": [
+                  {
+                    "Address": {
+                      "Ref": "BudgetPauseTopic"
+                    },
+                    "SubscriptionType": "SNS"
+                  },
+                  {
+                    "Address": {
+                      "Ref": "OwnerEmail"
+                    },
+                    "SubscriptionType": "EMAIL"
+                  }
+                ]
+              },
+              {
+                "Ref": "AWS::NoValue"
+              }
+            ]
           }
         ]
       },
-      "Condition": "EnableAlert"
+      "Condition": "EnableAlert",
+      "DependsOn": [
+        "BudgetPausePolicy",
+        "BudgetPauseSubscription"
+      ]
     }
   },
   "Outputs": {
@@ -601,6 +805,11 @@
     "WorkoutTable": {
       "Value": {
         "Ref": "Workouts"
+      }
+    },
+    "WorkoutFunction": {
+      "Value": {
+        "Ref": "Function"
       }
     },
     "UserPoolId": {
