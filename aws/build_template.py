@@ -1,0 +1,99 @@
+"""Build the self-contained CloudFormation template downloadable in Settings."""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def ref(name):
+    return {"Ref": name}
+
+
+def sub(value):
+    return {"Fn::Sub": value}
+
+
+def attr(resource, attribute):
+    return {"Fn::GetAtt": [resource, attribute]}
+
+
+def resource(kind, **props):
+    return {"Type": "AWS::" + kind, "Properties": props}
+
+
+stack_id = {"Fn::Select": [2, {"Fn::Split": ["/", ref("AWS::StackId")]}]}
+unique_name = {"Fn::Join": ["", ["setform-", stack_id]]}
+log_name = {"Fn::Join": ["", ["/aws/lambda/", unique_name]]}
+domain_url = sub("https://${Domain}.auth.${AWS::Region}.amazoncognito.com")
+site_origin = "https://setform-training-journal-tharun.twiggyhazel8.chatgpt.site"
+r = {}
+r["Workouts"] = resource("DynamoDB::Table", BillingMode="PAY_PER_REQUEST",
+    AttributeDefinitions=[{"AttributeName": name, "AttributeType": "S"} for name in ["owner", "id"]],
+    KeySchema=[{"AttributeName": "owner", "KeyType": "HASH"}, {"AttributeName": "id", "KeyType": "RANGE"}],
+    OnDemandThroughput={"MaxReadRequestUnits": 20, "MaxWriteRequestUnits": 40})
+r["Workouts"].update(DeletionPolicy="Retain", UpdateReplacePolicy="Retain")
+r["Pool"] = resource("Cognito::UserPool", UserPoolName=unique_name, UserPoolTier="LITE",
+    AdminCreateUserConfig={"AllowAdminCreateUserOnly": True}, UsernameAttributes=["email"],
+    UsernameConfiguration={"CaseSensitive": False}, AutoVerifiedAttributes=["email"],
+    Policies={"PasswordPolicy": {"MinimumLength": 12, "RequireNumbers": True, "RequireSymbols": True,
+        "RequireUppercase": True, "RequireLowercase": True, "TemporaryPasswordValidityDays": 7}},
+    AccountRecoverySetting={"RecoveryMechanisms": [{"Name": "verified_email", "Priority": 1}]})
+r["Domain"] = resource("Cognito::UserPoolDomain", Domain=unique_name, UserPoolId=ref("Pool"))
+r["Client"] = resource("Cognito::UserPoolClient", UserPoolId=ref("Pool"), ClientName="Setform journal",
+    GenerateSecret=False, AllowedOAuthFlowsUserPoolClient=True, AllowedOAuthFlows=["code"],
+    AllowedOAuthScopes=["openid"], SupportedIdentityProviders=["COGNITO"],
+    PreventUserExistenceErrors="ENABLED", EnableTokenRevocation=True,
+    CallbackURLs=[sub("${SiteOrigin}/")], LogoutURLs=[sub("${SiteOrigin}/")], AccessTokenValidity=60,
+    IdTokenValidity=60, RefreshTokenValidity=7, TokenValidityUnits={"AccessToken":"minutes","IdToken":"minutes","RefreshToken":"days"})
+r["Owner"] = resource("Cognito::UserPoolUser", UserPoolId=ref("Pool"), Username=ref("OwnerEmail"),
+    DesiredDeliveryMediums=["EMAIL"], UserAttributes=[{"Name":"email","Value":ref("OwnerEmail")},{"Name":"email_verified","Value":"true"}])
+r["Logs"] = resource("Logs::LogGroup", LogGroupName=log_name, RetentionInDays=7)
+r["FunctionRole"] = resource("IAM::Role", AssumeRolePolicyDocument={"Version":"2012-10-17","Statement":[
+    {"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]},
+    Policies=[{"PolicyName":"WorkoutAccess","PolicyDocument":{"Version":"2012-10-17","Statement":[
+        {"Effect":"Allow","Action":["dynamodb:GetItem","dynamodb:PutItem","dynamodb:Query"],"Resource":attr("Workouts","Arn")},
+        {"Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],"Resource":attr("Logs","Arn")}]}}])
+r["Function"] = resource("Lambda::Function", FunctionName=unique_name, Handler="index.handler",
+    Runtime="python3.13", Timeout=6, MemorySize=128, Role=attr("FunctionRole","Arn"),
+    Environment={"Variables":{"TABLE_NAME":ref("Workouts")}}, Code={"ZipFile":(ROOT/"aws/handler.py").read_text(encoding="utf-8")})
+r["Api"] = resource("ApiGatewayV2::Api", Name=unique_name, ProtocolType="HTTP",
+    CorsConfiguration={"AllowOrigins":[ref("SiteOrigin")],"AllowMethods":["GET","PUT","OPTIONS"],
+                       "AllowHeaders":["authorization","content-type"],"MaxAge":600})
+r["Authorizer"] = resource("ApiGatewayV2::Authorizer", ApiId=ref("Api"), AuthorizerType="JWT",
+    Name="PrivateJournal", IdentitySource=["$request.header.Authorization"],
+    JwtConfiguration={"Issuer":sub("https://cognito-idp.${AWS::Region}.amazonaws.com/${Pool}"),"Audience":[ref("Client")]})
+r["Integration"] = resource("ApiGatewayV2::Integration", ApiId=ref("Api"), IntegrationType="AWS_PROXY",
+    IntegrationUri=attr("Function","Arn"), PayloadFormatVersion="2.0", TimeoutInMillis=7000)
+for name, route in [("Read","GET /workouts"),("Write","PUT /workouts/{id}")]:
+    r[name+"Route"] = resource("ApiGatewayV2::Route", ApiId=ref("Api"), RouteKey=route,
+        Target=sub("integrations/${Integration}"), AuthorizationType="JWT", AuthorizerId=ref("Authorizer"),
+        AuthorizationScopes=["openid"])
+r["Permission"] = resource("Lambda::Permission", FunctionName=ref("Function"), Action="lambda:InvokeFunction",
+    Principal="apigateway.amazonaws.com", SourceAccount=ref("AWS::AccountId"),
+    SourceArn=sub("arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/workouts*"))
+r["Stage"] = resource("ApiGatewayV2::Stage", ApiId=ref("Api"), StageName="$default", AutoDeploy=True,
+    DefaultRouteSettings={"ThrottlingRateLimit":2,"ThrottlingBurstLimit":5})
+r["Stage"]["DependsOn"] = ["ReadRoute","WriteRoute","Permission"]
+r["BillingAlert"] = resource("Budgets::Budget", Budget={"BudgetName":unique_name,
+    "BudgetType":"COST","TimeUnit":"MONTHLY","BudgetLimit":{"Amount":ref("MonthlyAlertUSD"),"Unit":"USD"}},
+    NotificationsWithSubscribers=[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN",
+        "Threshold":80,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"Address":ref("OwnerEmail"),"SubscriptionType":"EMAIL"}]}])
+r["BillingAlert"]["Condition"]="EnableAlert"
+template = {
+  "AWSTemplateFormatVersion":"2010-09-09",
+  "Description":"Setform personal gym tracker. Private Cognito sign-in, throttled HTTP API, Lambda, and a capacity-limited DynamoDB table. The workout table is retained on stack deletion.",
+  "Parameters":{
+    "OwnerEmail":{"Type":"String","AllowedPattern":r"^[^\s@]+@[^\s@]+\.[^\s@]+$","Description":"Your email for the private sign-in invitation and optional billing alert."},
+    "SiteOrigin":{"Type":"String","Default":site_origin,"AllowedPattern":r"^https://[A-Za-z0-9.-]+$","Description":"Exact HTTPS origin of your Setform site, without a trailing slash."},
+    "EnableBillingAlert":{"Type":"String","AllowedValues":["yes","no"],"Default":"yes","Description":"Email an alert based on total AWS account spending. Choose no if you already monitor your AWS budget."},
+    "MonthlyAlertUSD":{"Type":"Number","Default":5,"MinValue":1,"Description":"Account-wide monthly budget in USD. AWS sends an email above 80 percent. This does not stop spending."}
+  },
+  "Conditions":{"EnableAlert":{"Fn::Equals":[ref("EnableBillingAlert"),"yes"]}},
+  "Resources":r,
+  "Outputs":{
+    "ConnectTracker":{"Description":"Open this link to connect your browser to the protected API.",
+      "Value":{"Fn::Sub":["${SiteOrigin}/#api=${Endpoint}&domain=${Login}&client=${Client}",{"Endpoint":attr("Api","ApiEndpoint"),"Login":domain_url}]}},
+    "WorkoutTable":{"Value":ref("Workouts")},"UserPoolId":{"Value":ref("Pool")},"ApiEndpoint":{"Value":attr("Api","ApiEndpoint")}
+  }
+}
+(ROOT/"dist/setform-stack.json").write_text(json.dumps(template,indent=2)+"\n",encoding="utf-8")
