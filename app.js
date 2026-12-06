@@ -94,8 +94,8 @@ function setRows(exercise,sets,u=unit()){
 }
 function referencePanel(workouts,exercise,session,u=unit(),saved=false){
  const {last,best}=workoutReference(workouts,exercise,session,saved);
- const previous=last?'<div class="reference-heading"><strong>Last workout</strong><span class="meta">'+
-   displayDate(last.workout.date,{month:'short',day:'numeric',year:'numeric'})+'</span></div>'+
+ const previous=last?'<div class="reference-heading"><strong>Last session – '+
+   displayDate(last.workout.date,{month:'short',day:'numeric',year:'numeric'})+'</strong></div>'+
    setRows(exercise,last.sets,u):'<p class="note">No previous sets logged for this exercise.</p>';
  const record=best?'<div class="reference-heading reference-pr"><span>Personal record '+(saved?'through this session':'before this session')+
    '</span><strong>'+setText(exercise,best.set,u)+'</strong></div>':'';
