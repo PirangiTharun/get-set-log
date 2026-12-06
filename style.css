@@ -76,3 +76,11 @@ dialog{padding:0;border:1px solid #deded3;border-radius:14px;color:var(--text);b
 @media(max-width:930px){
  .account-actions{display:none}
 }
+.workout-reference{margin:9px;padding:9px;border-radius:8px;background:#f0f3eb}
+.reference-heading{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:5px;font-size:.86rem}
+.workout-reference .detail-set{padding:4px 0;background:transparent;font-size:.84rem}
+.reference-pr{border-top:1px solid var(--line);margin-top:5px;padding-top:7px}
+#dialog:has(.sign-in-action){max-width:390px}
+.sign-in-message{text-align:center}
+.sign-in-action{display:flex;justify-content:center;margin:16px 0 0}
+.sign-in-action button{min-width:145px}
