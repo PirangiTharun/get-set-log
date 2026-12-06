@@ -13,8 +13,8 @@ function validateWorkout(w){
      validNum(s.seconds,1,86400,true):validNum(s.reps,1,1000,true)&&(e.mode!=='load'||validNum(s.weight,0,2000)))));
 }
 export function parseBackup(text){
- let data;try{data=JSON.parse(text)}catch{throw Error('Choose a Setform JSON backup file.')}
- if(data?.format!=='setform.workouts.v1'||!Array.isArray(data.workouts)||data.workouts.length>12000||!data.workouts.every(validateWorkout))throw Error('The file does not contain a valid Setform workout backup.');
+ let data;try{data=JSON.parse(text)}catch{throw Error('Choose a Get Set Log JSON backup file.')}
+ if(data?.format!=='setform.workouts.v1'||!Array.isArray(data.workouts)||data.workouts.length>12000||!data.workouts.every(validateWorkout))throw Error('The file does not contain a valid Get Set Log workout backup.');
  return data.workouts.map(w=>({id:w.id,title:w.title,date:w.date,createdAt:w.createdAt,exercises:w.exercises.map(e=>({
    name:e.name,type:e.type,mode:e.mode,group:e.group,sets:e.sets.map(s=>e.mode==='time'?{seconds:s.seconds}:e.mode==='reps'?{reps:s.reps}:{weight:s.weight,reps:s.reps})
  }))}));

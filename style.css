@@ -63,3 +63,12 @@ dialog{padding:0;border:1px solid #deded3;border-radius:14px;color:var(--text);b
  .history-item .push{max-width:72px}
  .journal-hero .button-group{gap:5px}
 }
+.brand{font-size:1.65rem;letter-spacing:-1px}
+.account-actions{display:flex;justify-content:space-between;gap:8px;margin-top:10px}
+.profile strong,.mobile-account .button:first-child{overflow-wrap:anywhere;min-width:0}
+.mobile-account{display:none}
+@media(max-width:930px){
+ .mobile-account{display:flex;gap:6px;flex-wrap:wrap}
+ .pagehead:has(.mobile-account){flex-wrap:wrap}
+ .account-actions{display:none}
+}
