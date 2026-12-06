@@ -176,5 +176,5 @@ export function dashboard(ctx,entries,reports,connected){
  '<div class="dashboard-grid"><section class="card"><div class="card-head"><h2>Trends</h2><select id="journal-metric" aria-label="Trend metric">'+controls+'</select></div>'+
  (state.metric==='measure'?'<select class="section-gap" id="journal-part" aria-label="Body measurement">'+opts(parts,state.part)+'</select>':'')+
  plot(rows,state.metric,ctx.unit,start,end)+(state.metric==='supplement'?[...supplements].map(([name,dates])=>'<p class="note">'+h(name)+' · '+dates.size+' days logged</p>').join(''):'')+'</section>'+
- reportCard(report,connected)+'</div><div class="period-line">'+act('nav','Exercise progress','text-btn','chart','progress')+act('nav','View history','text-btn','history','history')+'</div>';
+ reportCard(report,connected)+'</div>';
 }

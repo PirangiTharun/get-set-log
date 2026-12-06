@@ -65,8 +65,7 @@ dialog{padding:0;border:1px solid #deded3;border-radius:14px;color:var(--text);b
 }
 .brand{font-size:1.65rem;letter-spacing:-1px}
 .account-actions{display:flex;justify-content:space-between;gap:8px;margin-top:10px}
-.profile strong,.mobile-account .button:first-child{overflow-wrap:anywhere;min-width:0}
-.mobile-account{display:none}
+.profile strong{overflow-wrap:anywhere;min-width:0}
 .body-goal{margin-top:16px}
 .body-goal p,.review-section p{margin-top:8px;line-height:1.55;overflow-wrap:anywhere}
 .review-section{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--line)}
@@ -75,7 +74,5 @@ dialog{padding:0;border:1px solid #deded3;border-radius:14px;color:var(--text);b
 .review-grid article,.review-goal{padding:12px;border-radius:8px;background:#eef2e7}
 .review-cautions article{background:#faf0dd}
 @media(max-width:930px){
- .mobile-account{display:flex;gap:6px;flex-wrap:wrap}
- .pagehead:has(.mobile-account){flex-wrap:wrap}
  .account-actions{display:none}
 }
