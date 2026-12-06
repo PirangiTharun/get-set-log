@@ -66,7 +66,8 @@ r["Authorizer"] = resource("ApiGatewayV2::Authorizer", ApiId=ref("Api"), Authori
     JwtConfiguration={"Issuer":sub("https://cognito-idp.${AWS::Region}.amazonaws.com/${Pool}"),"Audience":[ref("Client")]})
 r["Integration"] = resource("ApiGatewayV2::Integration", ApiId=ref("Api"), IntegrationType="AWS_PROXY",
     IntegrationUri=attr("Function","Arn"), PayloadFormatVersion="2.0", TimeoutInMillis=7000)
-for name, route in [("Read","GET /workouts"),("Write","PUT /workouts/{id}")]:
+for name, route in [("Read","GET /workouts"),("Write","PUT /workouts/{id}"),
+                    ("JournalRead","GET /workouts/journal"),("JournalWrite","PUT /workouts/journal/{id}")]:
     r[name+"Route"] = resource("ApiGatewayV2::Route", ApiId=ref("Api"), RouteKey=route,
         Target=sub("integrations/${Integration}"), AuthorizationType="JWT", AuthorizerId=ref("Authorizer"),
         AuthorizationScopes=["openid"])
@@ -75,7 +76,36 @@ r["Permission"] = resource("Lambda::Permission", FunctionName=ref("Function"), A
     SourceArn=sub("arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/workouts*"))
 r["Stage"] = resource("ApiGatewayV2::Stage", ApiId=ref("Api"), StageName="$default", AutoDeploy=True,
     DefaultRouteSettings={"ThrottlingRateLimit":2,"ThrottlingBurstLimit":5})
-r["Stage"]["DependsOn"] = ["ReadRoute","WriteRoute","Permission"]
+r["Stage"]["DependsOn"] = ["ReadRoute","WriteRoute","JournalReadRoute","JournalWriteRoute","Permission"]
+
+
+def service_role(service, statements):
+    return resource("IAM::Role", AssumeRolePolicyDocument={"Version":"2012-10-17","Statement":[
+        {"Effect":"Allow","Principal":{"Service":service+".amazonaws.com"},"Action":"sts:AssumeRole"}]},
+        Policies=[{"PolicyName":"ReportAccess","PolicyDocument":{"Version":"2012-10-17","Statement":statements}}])
+
+
+r["ReportRole"] = service_role("lambda", [
+    {"Effect":"Allow","Action":["dynamodb:GetItem","dynamodb:Query","dynamodb:PutItem","dynamodb:DeleteItem"],
+     "Resource":attr("Workouts","Arn")},
+    {"Effect":"Allow","Action":"cognito-idp:ListUsers","Resource":attr("Pool","Arn")},
+    {"Effect":"Allow","Action":"bedrock:InvokeModel","Resource":[
+        sub("arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0"),
+        sub("arn:${AWS::Partition}:bedrock:ap-*::foundation-model/amazon.nova-lite-v1:0")]},
+    {"Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],"Resource":attr("Logs","Arn")}])
+r["ReportFunction"] = resource("Lambda::Function", Handler="index.handler", Runtime="python3.13",
+    Timeout=120, MemorySize=256, Role=attr("ReportRole","Arn"),
+    LoggingConfig={"LogGroup":ref("Logs")},
+    Environment={"Variables":{"TABLE_NAME":ref("Workouts"), "POOL_ID":ref("Pool")}},
+    Code={"ZipFile":(ROOT/"aws/reports.py").read_text(encoding="utf-8")})
+r["ScheduleRole"] = service_role("scheduler", [
+    {"Effect":"Allow","Action":"lambda:InvokeFunction","Resource":attr("ReportFunction","Arn")}])
+for period, expression in [("week","0 21 ? * SUN *"),("month","0 21 L * ? *"),("year","0 21 31 DEC ? *")]:
+    r[period.title()+"Schedule"] = resource("Scheduler::Schedule", ScheduleExpression="cron("+expression+")",
+        ScheduleExpressionTimezone="Asia/Kolkata", FlexibleTimeWindow={"Mode":"OFF"},
+        Target={"Arn":attr("ReportFunction","Arn"),"RoleArn":attr("ScheduleRole","Arn"),
+                "Input":json.dumps({"period":period,"scheduled":"<aws.scheduler.scheduled-time>"}),
+                "RetryPolicy":{"MaximumEventAgeInSeconds":3600,"MaximumRetryAttempts":2}})
 pause_topic = ref("BudgetPauseTopic")
 r["BudgetPauseTopic"] = resource("SNS::Topic")
 r["BudgetPausePolicy"] = resource("SNS::TopicPolicy", Topics=[pause_topic], PolicyDocument={
@@ -87,10 +117,10 @@ r["BudgetPauseRole"] = resource("IAM::Role", AssumeRolePolicyDocument={"Version"
     {"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]},
     ManagedPolicyArns=[sub("arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole")],
     Policies=[{"PolicyName":"PauseWorkoutFunction","PolicyDocument":{"Version":"2012-10-17","Statement":[
-        {"Effect":"Allow","Action":"lambda:PutFunctionConcurrency","Resource":attr("Function","Arn")}]}}])
+        {"Effect":"Allow","Action":"lambda:PutFunctionConcurrency","Resource":[attr("Function","Arn"),attr("ReportFunction","Arn")]}]}}])
 r["BudgetPauseFunction"] = resource("Lambda::Function", Handler="index.handler", Runtime="python3.13",
     Timeout=10, MemorySize=128, Role=attr("BudgetPauseRole","Arn"),
-    Environment={"Variables":{"WORKOUT_FUNCTION":ref("Function"),"BUDGET_TOPIC":pause_topic}},
+    Environment={"Variables":{"WORKOUT_FUNCTION":ref("Function"),"REPORT_FUNCTION":ref("ReportFunction"),"BUDGET_TOPIC":pause_topic}},
     Code={"ZipFile":(ROOT/"aws/budget_pause.py").read_text(encoding="utf-8")})
 r["BudgetPausePermission"] = resource("Lambda::Permission", FunctionName=ref("BudgetPauseFunction"),
     Action="lambda:InvokeFunction", Principal="sns.amazonaws.com", SourceArn=pause_topic)
@@ -126,7 +156,7 @@ template = {
   "Outputs":{
     "ConnectTracker":{"Description":"Open this link to connect your browser to the protected API.",
       "Value":{"Fn::Sub":["${SiteOrigin}${SitePath}#api=${Endpoint}&domain=${Login}&client=${Client}",{"Endpoint":attr("Api","ApiEndpoint"),"Login":domain_url}]}},
-    "WorkoutTable":{"Value":ref("Workouts")},"WorkoutFunction":{"Value":ref("Function")},
+    "WorkoutTable":{"Value":ref("Workouts")},"WorkoutFunction":{"Value":ref("Function")},"ReportFunction":{"Value":ref("ReportFunction")},
     "UserPoolId":{"Value":ref("Pool")},"ApiEndpoint":{"Value":attr("Api","ApiEndpoint")}
   }
 }

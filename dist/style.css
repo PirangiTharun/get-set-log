@@ -16,3 +16,47 @@ dialog{padding:0;border:1px solid #deded3;border-radius:14px;color:var(--text);b
 @media(min-width:741px){.icon-btn.mobile-settings{display:none}.brand{font-size:2.06rem;gap:4px}.brand img{width:34px}}
 @media(min-width:741px) and (max-width:1150px){.brand{font-size:1.84rem}.brand img{width:30px}}
 @media(max-width:410px){.pagehead h1{font-size:1.72rem}.head-actions{flex:none}.chip{gap:4px}.card h2{font-size:1.3rem}}
+.journal-form,.quick-grid,.report-list{display:grid;gap:15px}
+.journal-form textarea{resize:vertical;font:1rem/1.5 var(--sans);border:1px solid var(--line);border-radius:7px;padding:12px;color:var(--ink);background:white}
+.journal-form input,.journal-form select{font-size:1rem}
+.quick-grid{grid-template-columns:1fr 1fr;gap:10px}
+.quick-grid button{min-height:52px;justify-content:flex-start}
+.quick-grid button:first-child{grid-column:1/-1}
+.journal-hero{min-height:185px}
+.hero .resume{background:transparent;border-color:#ffffff80}
+.period-line,.date-step,.axis{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.period-line{margin:19px 0;flex-wrap:wrap}
+.date-step,.axis{font-size:.86rem;color:var(--muted)}
+.date-step button{font:1.65rem var(--serif);border:1px solid var(--line)}
+.journal-metrics .metric{text-align:left;transition:background .15s}
+.journal-metrics .metric:hover{background:#f1f4ea}
+.journal-metrics .metric-value{font-size:clamp(1.55rem,2.2vw,2.25rem);letter-spacing:-.8px}
+.bar-readout{margin:22px 0 12px;font:1.2rem var(--serif)}
+.bars{height:142px;display:flex;align-items:end;background:repeating-linear-gradient(to top,#e7e9df 0 1px,transparent 1px 35px)}
+.bar-slot{flex:1;height:100%;display:flex;align-items:end;justify-content:center}
+.bar-slot button{background:#607c5f;border-radius:4px 4px 0 0;max-width:38px;padding:0;width:80%;min-height:4px}
+.bar-slot button:hover,.bar-slot button:focus{background:var(--clay)}
+.axis{margin:10px 0}
+.ai-review{background:linear-gradient(145deg,#eef2e7,#fffefa);align-self:start}
+.ai-review .note,.report-text{margin-top:15px}
+.report-text{font-size:1rem;line-height:1.65;white-space:pre-line;overflow-wrap:anywhere;max-width:75ch}
+.report-list{margin-top:14px}
+.report-list summary{font:1.18rem var(--serif);color:var(--ink)}
+.entry-summary{overflow-wrap:anywhere;min-width:0}
+.history-item .push{flex:none}
+.journal-metrics+.dashboard-grid{align-items:start}
+@media(max-width:740px){
+ .nav button{display:flex;flex-direction:column;gap:4px;flex:1;padding:6px 2px}
+ .nav button .icon{width:18px;height:18px}
+ .quick-grid .button{padding:9px;font-size:.87rem;gap:5px}
+ .journal-hero h2{font-size:2.1rem}
+ .period-line{gap:9px;margin:14px 0}
+ .date-step{gap:6px;font-size:.83rem}
+ .journal-metrics .metric{padding:11px}
+ .journal-metrics .metric-value{font-size:1.57rem}
+ .journal-form .equal{grid-template-columns:1fr 1fr}
+ .hero .resume{margin-top:7px}
+ .history-item{padding:12px;gap:9px}
+ .history-item .push{max-width:72px}
+ .journal-hero .button-group{gap:5px}
+}

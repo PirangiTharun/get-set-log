@@ -75,6 +75,37 @@ def validate(w, workout_id):
             "createdAt": created, "exercises": exercises}
 
 
+def journal_entry(w, key):
+    if w["id"] != key or uuid.UUID(key).version != 4:
+        raise ValueError()
+    if w.get("deleted") is True:
+        return {"id": key, "deleted": True}
+    day = dt.date.fromisoformat(w["date"])
+    if day.isoformat() != w["date"] or day > dt.datetime.now(dt.timezone.utc).date()+dt.timedelta(days=1):
+        raise ValueError()
+    kind = w["kind"]
+    result = {"id": key, "date": day.isoformat(), "kind": kind}
+    if kind == "run":
+        result.update(km=bounded(w["km"], Decimal("0.01"), 1000), seconds=bounded(w["seconds"], 1, 604800, True))
+    elif kind == "measure":
+        for part in ("Chest", "Waist", "Hips", "Arm", "Thigh", "Calf", "Shoulders", "Forearm"):
+            if part in w:
+                result[part] = bounded(w[part], 1, 500)
+        if len(result) == 3:
+            raise ValueError()
+    elif kind == "meal":
+        result.update(meal=clean_text(w["meal"], 30), note=clean_text(w["note"], 1200))
+    elif kind == "supplement":
+        result.update(name=clean_text(w["name"], 80), amount=clean_text(w["amount"], 60))
+    elif kind in ("water", "weight"):
+        result["value"] = bounded(w["value"], 1, 10000 if kind == "water" else 1000)
+    else:
+        raise ValueError()
+    result["createdAt"] = clean_text(w["createdAt"], 40)
+    dt.datetime.fromisoformat(result["createdAt"])
+    return result
+
+
 def public(item):
     return {k: v for k, v in item.items() if k not in ("owner", "mutation")}
 
@@ -84,8 +115,12 @@ def handler(event, context):
     if not claims.get("sub") or claims.get("token_use") != "access" or "openid" not in claims.get("scope", "").split():
         return reply(403, {"error": "Sign-in required"})
     owner = claims["sub"]
+    route = event.get("routeKey")
+    journal = route in ("GET /workouts/journal", "PUT /workouts/journal/{id}")
+    if journal:
+        owner = "journal#" + owner
     try:
-        if event.get("routeKey") == "GET /workouts":
+        if route in ("GET /workouts", "GET /workouts/journal"):
             args = {"KeyConditionExpression": "#u = :u", "ExpressionAttributeNames": {"#u": "owner"},
                     "ExpressionAttributeValues": {":u": owner}, "ConsistentRead": True, "Limit": 20}
             cursor = (event.get("queryStringParameters") or {}).get("cursor")
@@ -94,7 +129,7 @@ def handler(event, context):
             result = table.query(**args)
             return reply(200, {"items": [public(i) for i in result["Items"] if not i.get("deleted")],
                                "cursor": result.get("LastEvaluatedKey", {}).get("id")})
-        if event.get("routeKey") != "PUT /workouts/{id}":
+        if route not in ("PUT /workouts/{id}", "PUT /workouts/journal/{id}"):
             return reply(404, {"error": "Unknown route"})
         raw = event.get("body") or ""
         if event.get("isBase64Encoded") or len(raw.encode("utf-8")) > 32768:
@@ -103,7 +138,8 @@ def handler(event, context):
         workout_id = guid(event["pathParameters"]["id"])
         revision = bounded(data["revision"], 0, 2**31-1, True)
         mutation = guid(data["mutation"])
-        item = {**validate(data["workout"], workout_id), "owner": owner, "revision": revision+1, "mutation": mutation}
+        validator = journal_entry if journal else validate
+        item = {**validator(data["workout"], workout_id), "owner": owner, "revision": revision+1, "mutation": mutation}
         args = {"Item": item, "ConditionExpression": "attribute_not_exists(#id)",
                 "ExpressionAttributeNames": {"#id": "id"}}
         if revision:

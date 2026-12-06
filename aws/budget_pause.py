@@ -11,3 +11,6 @@ def handler(event, context):
     boto3.client("lambda").put_function_concurrency(
         FunctionName=os.environ["WORKOUT_FUNCTION"], ReservedConcurrentExecutions=0
     )
+    boto3.client("lambda").put_function_concurrency(
+        FunctionName=os.environ["REPORT_FUNCTION"], ReservedConcurrentExecutions=0
+    )

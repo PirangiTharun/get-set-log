@@ -74,9 +74,12 @@ async function request(path,options={}){
  }
  return r.json();
 }
-export async function fetchWorkouts(){
+export async function fetchWorkouts(path='/workouts'){
  const items=[];let cursor;
- do{const page=await request('/workouts'+(cursor?'?cursor='+encodeURIComponent(cursor):''));items.push(...page.items);cursor=page.cursor}while(cursor);
+ do{const page=await request(path+(cursor?'?cursor='+encodeURIComponent(cursor):''));items.push(...page.items);cursor=page.cursor}while(cursor);
  return items.filter(w=>!w.deleted);
 }
 export function writeWorkout(workout,revision,mutation){return request('/workouts/'+workout.id,{method:'PUT',body:JSON.stringify({workout,revision,mutation})})}
+export function writeEntry(workout,revision,mutation){
+ return request('/workouts/journal/'+workout.id,{method:'PUT',body:JSON.stringify({workout,revision,mutation})});
+}
