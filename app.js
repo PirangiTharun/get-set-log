@@ -2,7 +2,7 @@ import {byName,dateKey,displayDate,allExercises,escapeHtml as h,displayLoad,unit
 import {icon} from './icons.js';
 import {chartState} from './chart.js';
 import {sidebar,library,historyView,progress,libraryResults,historyResults,ranked,tile,star,act,opts,search,empty} from './views.js';
-import {dashboard,journalHistory,reportsPage,entryForm,toEntry,kinds,state} from './journal.js';
+import {dashboard,journalHistory,reportsPage,entryForm,toEntry,kinds,state,goalForm} from './journal.js';
 import * as aws from './cloud.js';
 import {parseBackup,downloadBackup} from './backup.js';
 
@@ -15,7 +15,8 @@ let syncStatus='',saving=false,toastTimer,editingConflict=false;
 let writeEpoch=0;
 let journal=[],editingEntry,searchWorkouts=false,entryMutation,needsUpdate=false;
 const journalKey=()=>'setform.journal.'+scope();
-const deviceEntries=()=>read('setform.journal.device',[]);
+const deviceEntries=()=>read('setform.journal.device',[]).filter(entry=>!entry.deleted);
+const goalId='00000000-0000-4000-8000-000000000001';
 const filters={q:'',group:'All groups',sort:'frequent'};
 const unit=()=>prefs.unit||'kg';
 const scope=()=>aws.signedIn()?aws.config().client+'.'+aws.signedIn():'device';
@@ -37,14 +38,14 @@ function showError(err){
 }
 function render(){
  const ctx=context();$('#sidebar').innerHTML=sidebar(tab,!!aws.signedIn(),accountName());
- const entries=showSample?[]:journal.filter(e=>e.kind!=='report');
- const reports=journal.filter(e=>e.kind==='report'&&e.text);
+ const entries=showSample?[]:journal.filter(e=>!e.deleted&&e.kind!=='report'&&e.kind!=='goal');
+ const reports=journal.filter(e=>e.kind==='report'&&(e.text||e.report));
  const connected=!!aws.signedIn();
- if(tab==='overview')main.innerHTML=dashboard(ctx,entries,showSample?[]:reports,connected);
+ if(tab==='overview')main.innerHTML=dashboard(ctx,entries,showSample?[]:reports,connected,journal.find(e=>e.id===goalId));
  if(tab==='history')main.innerHTML=searchWorkouts?historyView(ctx,historyQ)+act('all-history','All activities','button section-gap'):journalHistory(ctx,entries);
  if(tab==='library')main.innerHTML=library(ctx,filters);
  if(tab==='progress')main.innerHTML=progress(ctx);
- if(tab==='reports')main.innerHTML=reportsPage(reports,connected);
+ if(tab==='reports')main.innerHTML=reportsPage(reports,connected,{...ctx,workouts:live},journal.filter(e=>!e.deleted&&e.kind!=='report'&&e.kind!=='goal'));
  document.title='Get Set Log · '+({overview:'Overview',library:'Exercise library',progress:'Training progress',history:'History',reports:'AI reports'}[tab]);
  if(connected)main.querySelector('.pagehead')?.insertAdjacentHTML('beforeend',
    '<div class="mobile-account">'+act('profile-name',h(accountName()||'Set display name'),'button','user')+act('signout','Sign out','button')+'</div>');
@@ -220,8 +221,8 @@ function openEntry(kind,existing){
  if(needsUpdate&&aws.signedIn())throw Error('Update the AWS stack using the template in Settings to sync new activity types.');
  editingEntry=existing||{kind,id:crypto.randomUUID(),createdAt:new Date().toISOString()};
  entryMutation=crypto.randomUUID();
- open(kinds[kind],entryForm(kind,editingEntry,unit(),journal),
-   (existing?act('remove-entry','Delete','text-btn left','trash'):'')+act('save-entry','Save entry','button primary','check'),'entry');
+ open(kind==='goal'?'Body goal':kinds[kind],kind==='goal'?goalForm(editingEntry,unit(),journal):entryForm(kind,editingEntry,unit(),journal),
+   (existing?.revision&&!existing.deleted?act('remove-entry','Delete','text-btn left','trash'):'')+act('save-entry','Save entry','button primary','check'),'entry');
 }
 async function saveEntry(remove=false){
  const form=$('#journal-form');
@@ -240,28 +241,28 @@ async function saveEntry(remove=false){
      result={...entry,revision:revision+1};
    }
    const next=journal.filter(e=>e.id!==entry.id);
-   if(!remove)next.push(result);
+   if(!remove||entry.id===goalId)next.push(result);
    if(!aws.signedIn())write(journalKey(),next);
    journal=next;writeEpoch++;state.offset=0;state.filter='all';
-   if(!remove&&entry.kind!=='meal')state.metric=entry.kind;
+   if(!remove&&!['meal','goal'].includes(entry.kind))state.metric=entry.kind;
    if(entry.kind==='measure')state.part=Object.keys(entry).find(k=>/^[A-Z]/.test(k));
    saving=false;setSource(false);flash(remove?'Entry deleted.':'Entry saved.');
  }finally{saving=false}
 }
 async function action(a,v){
  switch(a){
+ case 'body-goal':openEntry('goal',{id:goalId,createdAt:new Date().toISOString(),...journal.find(e=>e.id===goalId),kind:'goal'});break;
  case 'quick':open('Log activity','<div class="quick-grid">'+act('log',draft?'Resume workout':'Workout','button green','dumbbell')+Object.entries(kinds).map(([key,label])=>act('new-entry',label,'button','plus',key)).join('')+'</div>');break;
  case 'new-entry':openEntry(v);break;
  case 'edit-entry':{const row=journal.find(e=>e.id===v);if(row)openEntry(row.kind,row);break}
  case 'water-size':$('#journal-form [name=value]').value=v;break;
  case 'save-entry':await saveEntry();break;
- case 'remove-entry':entryMutation=crypto.randomUUID();open('Delete entry?','<p>Remove this saved entry from your journal?</p>',act('edit-entry','Cancel','button','',editingEntry.id)+act('confirm-entry-delete','Delete','button danger'));break;
+ case 'remove-entry':entryMutation=crypto.randomUUID();open('Delete entry?','<p>Remove this saved entry from your journal?</p>',act(editingEntry.kind==='goal'?'body-goal':'edit-entry','Cancel','button','',editingEntry.id)+act('confirm-entry-delete','Delete','button danger'));break;
  case 'confirm-entry-delete':await saveEntry(true);break;
  case 'period':state.period=v;state.offset=0;render();break;
  case 'older':state.offset++;render();break;
  case 'newer':state.offset=Math.max(0,state.offset-1);render();break;
  case 'pick-metric':state.metric=v;render();break;
- case 'read-bar':$('.bar-readout').textContent=v;break;
  case 'workout-search':searchWorkouts=true;render();break;
  case 'all-history':searchWorkouts=false;render();break;
  case 'refresh-reports':await refreshCloud();break;
@@ -298,6 +299,7 @@ async function action(a,v){
 }
 document.addEventListener('click',async event=>{
  const b=event.target.closest('[data-act]');if(!b||b.disabled||saving)return;
+ if(b.dataset.act==='read-bar'){b.closest('.journal-plot').querySelector('.bar-readout').textContent=b.dataset.value;return}
  try{b.disabled=true;await action(b.dataset.act,b.dataset.value||'')}catch(e){showError(e)}finally{b.disabled=false}
 });
 document.addEventListener('input',e=>{

@@ -88,7 +88,7 @@ async function request(path,options={}){
 export async function fetchWorkouts(path='/workouts'){
  const items=[];let cursor;
  do{const page=await request(path+(cursor?'?cursor='+encodeURIComponent(cursor):''));items.push(...page.items);cursor=page.cursor}while(cursor);
- return items.filter(w=>!w.deleted);
+ return items;
 }
 export function writeWorkout(workout,revision,mutation){return request('/workouts/'+workout.id,{method:'PUT',body:JSON.stringify({workout,revision,mutation})})}
 export function writeEntry(workout,revision,mutation){
