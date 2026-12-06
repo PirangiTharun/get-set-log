@@ -2,7 +2,7 @@ import {byName,dateKey,displayDate,allExercises,escapeHtml as h,displayLoad,unit
 import {icon} from './icons.js';
 import {chartState} from './chart.js';
 import {sidebar,library,historyView,progress,libraryResults,historyResults,ranked,tile,star,act,opts,search,empty} from './views.js';
-import {dashboard,journalHistory,reportsPage,entryForm,toEntry,kinds,state,goalForm} from './journal.js';
+import {dashboard,journalHistory,reportsPage,entryForm,toEntry,kinds,state,goalForm,goalPage} from './journal.js';
 import * as aws from './cloud.js';
 import {parseBackup,downloadBackup} from './backup.js';
 
@@ -41,12 +41,13 @@ function render(){
  const entries=showSample?[]:journal.filter(e=>!e.deleted&&e.kind!=='report'&&e.kind!=='goal');
  const reports=journal.filter(e=>e.kind==='report'&&(e.text||e.report));
  const connected=!!aws.signedIn();
- if(tab==='overview')main.innerHTML=dashboard(ctx,entries,showSample?[]:reports,connected,journal.find(e=>e.id===goalId));
+ if(tab==='overview')main.innerHTML=dashboard(ctx,entries,showSample?[]:reports,connected);
+ if(tab==='goal')main.innerHTML=goalPage(journal.find(e=>e.id===goalId));
  if(tab==='history')main.innerHTML=searchWorkouts?historyView(ctx,historyQ)+act('all-history','All activities','button section-gap'):journalHistory(ctx,entries);
  if(tab==='library')main.innerHTML=library(ctx,filters);
  if(tab==='progress')main.innerHTML=progress(ctx);
  if(tab==='reports')main.innerHTML=reportsPage(reports,connected,{...ctx,workouts:live},journal.filter(e=>!e.deleted&&e.kind!=='report'&&e.kind!=='goal'));
- document.title='Get Set Log · '+({overview:'Overview',library:'Exercise library',progress:'Training progress',history:'History',reports:'AI reports'}[tab]);
+ document.title='Get Set Log · '+({overview:'Overview',library:'Exercise library',progress:'Training progress',history:'History',reports:'AI reports',goal:'Body goal'}[tab]);
  if(connected)main.querySelector('.pagehead')?.insertAdjacentHTML('beforeend',
    '<div class="mobile-account">'+act('profile-name',h(accountName()||'Set display name'),'button','user')+act('signout','Sign out','button')+'</div>');
  if(!connected)main.querySelector('.pagehead')?.insertAdjacentHTML('beforeend',
@@ -54,7 +55,7 @@ function render(){
  if(syncStatus){const p=document.createElement('p');p.className='error';p.textContent=syncStatus;main.querySelector('.pagehead')?.after(p)}
 }
 function navigate(name){
- if(!['overview','history','library','progress','reports'].includes(name))name='overview';
+ if(!['overview','history','library','progress','reports','goal'].includes(name))name='overview';
  searchWorkouts=false;
  tab=name;if(location.hash!=='#'+name)location.hash=name;render();window.scrollTo({top:0});
 }
@@ -339,7 +340,7 @@ async function start(){
  if(location.hash.startsWith('#api=')){
    try{setup=aws.connectionLink(location.href)}catch(e){issue=e.message}history.replaceState(null,'',location.pathname);
  }
- tab=['history','library','progress','reports'].includes(location.hash.slice(1))?location.hash.slice(1):'overview';
+ tab=['history','library','progress','reports','goal'].includes(location.hash.slice(1))?location.hash.slice(1):'overview';
  render();if(setup)reviewSetup(setup);if(issue)flash(issue);await refreshCloud();
 }
 start().catch(showError);

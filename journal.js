@@ -147,7 +147,12 @@ function plot(rows,metric,unit,start,end,period=state.period,part=state.part,lif
  const last=data.at(-1);
  return '<div class="journal-plot"><div class="bar-readout" aria-live="polite">'+last.label+' · '+print(last.value)+'</div><div class="bars">'+label+'</div><div class="axis"><span>'+values[0].label+'</span><span>'+values.at(-1).label+'</span></div><p class="meta">'+(baseline?'Scale starts at '+print(baseline)+' · ':'')+(year?'Monthly':'Daily')+' '+({lift:'top weight',weight:'last reading',measure:'last reading',pace:'average pace',supplement:'logged doses'}[metric]||'totals')+'</p></div>';
 }
-export function dashboard(ctx,entries,reports,connected,goal){
+export function goalPage(goal){
+ return '<header class="pagehead"><h1>Body goal</h1></header><section class="card body-goal">'+
+   (goal?.goal?'<p>'+h(goal.goal)+'</p>':'<p class="note">Tell your AI review what you’re working toward.</p>')+
+   act('body-goal',goal?.goal?'Edit goal':'Set goal','button section-gap','pencil')+'</section>';
+}
+export function dashboard(ctx,entries,reports,connected){
  const [start,end]=periodRange(state.period,state.offset);
  const rows=[...ctx.workouts,...entries].filter(e=>e.date>=start&&e.date<=end).sort(byDate);
  const workouts=rows.filter(e=>!e.kind),runs=rows.filter(e=>e.kind==='run'),weights=rows.filter(e=>e.kind==='weight');
@@ -166,8 +171,6 @@ export function dashboard(ctx,entries,reports,connected,goal){
    supplements.get(e.name).add(e.date);
  }
  return heading('Overview',ctx.sample)+'<section class="hero journal-hero"><div><div class="eyebrow">'+displayDate(dateKey(),{weekday:'long',month:'long',day:'numeric'})+'</div><h2>Training journal</h2><div class="button-group">'+act('quick','Log activity','button primary','plus')+(ctx.draft?act('log','Resume workout','button resume'):'')+'</div></div></section>'+
- '<section class="card body-goal"><div class="card-head"><h2>Body goal</h2>'+act('body-goal',goal?.goal?'Edit goal':'Set goal','button','pencil')+'</div>'+
- (goal?.goal?'<p>'+h(goal.goal)+'</p>':'<p class="note">Tell your AI review what you’re working toward.</p>')+'</section>'+
  '<div class="period-line">'+periodTabs()+'<div class="date-step">'+act('older','‹','icon-btn')+'<span>'+stamp(start)+' – '+stamp(end)+'</span>'+(state.offset?act('newer','›','icon-btn'):'' )+'</div></div>'+
  '<div class="metrics journal-metrics">'+cards.map(([name,value,note,key])=>'<button class="metric" data-act="pick-metric" data-value="'+key+'"><span class="metric-label">'+name+'</span><div class="metric-value">'+value+'</div><span class="meta">'+note+'</span></button>').join('')+'</div>'+
  '<div class="dashboard-grid"><section class="card"><div class="card-head"><h2>Trends</h2><select id="journal-metric" aria-label="Trend metric">'+controls+'</select></div>'+
