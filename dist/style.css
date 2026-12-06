@@ -45,6 +45,9 @@ dialog{padding:0;border:1px solid #deded3;border-radius:14px;color:var(--text);b
 .entry-summary{overflow-wrap:anywhere;min-width:0}
 .history-item .push{flex:none}
 .journal-metrics+.dashboard-grid{align-items:start}
+.pagehead:has(.header-signin){justify-content:flex-start;flex-wrap:wrap}
+.pagehead:has(.header-signin) h1{margin-right:auto}
+.header-signin{white-space:nowrap}
 @media(max-width:740px){
  .nav button{display:flex;flex-direction:column;gap:4px;flex:1;padding:6px 2px}
  .nav button .icon{width:18px;height:18px}
