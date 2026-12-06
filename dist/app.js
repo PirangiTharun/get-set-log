@@ -4,6 +4,7 @@ import {chartState} from './chart.js';
 import {sidebar,library,historyView,progress,libraryResults,historyResults,ranked,tile,star,act,opts,search,empty} from './views.js';
 import {dashboard,journalHistory,reportsPage,entryForm,toEntry,kinds,state,goalForm,goalPage} from './journal.js';
 import * as aws from './cloud.js';
+import {workoutReference} from './workout-reference.js';
 import {parseBackup,downloadBackup} from './backup.js';
 
 const $=s=>document.querySelector(s),dialog=$('#dialog'),main=$('#main');
@@ -72,9 +73,8 @@ function keepDraft(){if(draft)write(draftKey(),draft)}
 function newDraft(){
  return {id:crypto.randomUUID(),date:dateKey(),title:'Workout · '+displayDate(dateKey()),createdAt:new Date().toISOString(),revision:0,unit:unit(),exercises:[],mutation:crypto.randomUUID()};
 }
-function lastExercise(name){return newest(live).filter(w=>w.id!==draft?.id&&w.date<=(draft?.date||dateKey())).flatMap(w=>w.exercises).find(e=>e.name===name)}
 function suggestedSet(e){
- const s=lastExercise(e.name)?.sets.at(-1);
+ const s=workoutReference(live,e,draft||{date:dateKey()}).last?.sets.at(-1);
  if(e.mode==='time')return {seconds:s?.seconds??''};
  if(e.mode==='reps')return {reps:s?.reps??''};
  return {reps:s?.reps??'',weight:s?displayLoad(s.weight,draft?.unit||unit()):''};
@@ -89,6 +89,22 @@ function addMovement(name){
 function setText(e,s,u=unit()){
  return e.mode==='time'?formatNum(s.seconds)+' sec':e.mode==='reps'?s.reps+' reps':formatNum(displayLoad(s.weight,u),2)+' '+u+' × '+s.reps+' reps';
 }
+function setRows(exercise,sets,u=unit()){
+ return sets.map((set,index)=>'<div class="detail-set"><span>Set '+(index+1)+'</span><strong>'+setText(exercise,set,u)+'</strong></div>').join('');
+}
+function referencePanel(workouts,exercise,session,u=unit(),saved=false){
+ const {last,best}=workoutReference(workouts,exercise,session,saved);
+ const previous=last?'<div class="reference-heading"><strong>Last workout</strong><span class="meta">'+
+   displayDate(last.workout.date,{month:'short',day:'numeric',year:'numeric'})+'</span></div>'+
+   setRows(exercise,last.sets,u):'<p class="note">No previous sets logged for this exercise.</p>';
+ const record=best?'<div class="reference-heading reference-pr"><span>Personal record '+(saved?'through this session':'before this session')+
+   '</span><strong>'+setText(exercise,best.set,u)+'</strong></div>':'';
+ return '<div class="workout-reference">'+previous+record+'</div>';
+}
+function signInDialog(){
+ open('Sign in to Get Set Log','<p class="note sign-in-message">Sign in to log activity and sync it to your private journal.</p><div class="sign-in-action">'+
+   act('top-signin','Sign in','button green','user')+'</div>','','sign-in-gate');
+}
 function log(){draft??=newDraft();keepDraft();editor()}
 const field=(name,label,val,type='text',attrs='')=>'<label class="field">'+label+'<input id="'+name+'" type="'+type+'" value="'+h(val)+'" '+attrs+'></label>';
 function input(i,j,key,value,label,attrs){
@@ -96,9 +112,9 @@ function input(i,j,key,value,label,attrs){
 }
 function editor(){
  const out=draft.exercises.map((e,i)=>{
- const load=e.mode==='load',timed=e.mode==='time',prev=lastExercise(e.name);
+ const load=e.mode==='load',timed=e.mode==='time';
  const grid='set-grid'+(load?'':' single');
- return '<div class="editor-block"><div class="editor-title">'+icon('dumbbell',17)+'<strong>'+h(e.name)+'</strong>'+act('remove-ex','<span class="sr-only">Remove '+h(e.name)+'</span>','icon-btn push','trash',i)+'</div>'+(prev?'<div class="last-set">Last workout · '+setText(prev,prev.sets.at(-1),draft.unit)+'</div>':'')+'<div class="'+grid+' labels"><span>Set</span>'+(load?'<span>Weight ('+draft.unit+')</span>':'')+'<span>'+(timed?'Seconds':'Reps')+'</span><span></span></div>'+e.sets.map((s,j)=>'<div class="'+grid+'"><span class="set-index">'+(j+1)+'</span>'+(load?input(i,j,'weight',s.weight,'Weight for '+e.name+' set '+(j+1),'min="0" max="'+Math.round(2000*unitFactor(draft.unit))+'" step="0.01"'):'')+input(i,j,timed?'seconds':'reps',timed?s.seconds:s.reps,(timed?'Seconds':'Reps')+' for '+e.name+' set '+(j+1),'min="1" max="'+(timed?86400:1000)+'" step="1"')+'<button class="icon-btn" aria-label="Remove set '+(j+1)+'" data-act="remove-set" data-value="'+i+','+j+'">'+icon('close',14)+'</button></div>').join('')+act('add-set','Add set','text-btn add-set','plus',i)+'</div>';
+ return '<div class="editor-block"><div class="editor-title">'+icon('dumbbell',17)+'<strong>'+h(e.name)+'</strong>'+act('remove-ex','<span class="sr-only">Remove '+h(e.name)+'</span>','icon-btn push','trash',i)+'</div>'+'<div data-reference="'+i+'">'+referencePanel(live,e,draft,draft.unit)+'</div>'+'<div class="'+grid+' labels"><span>Set</span>'+(load?'<span>Weight ('+draft.unit+')</span>':'')+'<span>'+(timed?'Seconds':'Reps')+'</span><span></span></div>'+e.sets.map((s,j)=>'<div class="'+grid+'"><span class="set-index">'+(j+1)+'</span>'+(load?input(i,j,'weight',s.weight,'Weight for '+e.name+' set '+(j+1),'min="0" max="'+Math.round(2000*unitFactor(draft.unit))+'" step="0.01"'):'')+input(i,j,timed?'seconds':'reps',timed?s.seconds:s.reps,(timed?'Seconds':'Reps')+' for '+e.name+' set '+(j+1),'min="1" max="'+(timed?86400:1000)+'" step="1"')+'<button class="icon-btn" aria-label="Remove set '+(j+1)+'" data-act="remove-set" data-value="'+i+','+j+'">'+icon('close',14)+'</button></div>').join('')+act('add-set','Add set','text-btn add-set','plus',i)+'</div>';
  }).join('');
  const first=!out?'<p class="note section-gap">Choose your first exercise to log its sets.</p>':'';
  open(draft.revision||draft.editing?'Edit workout':'Log workout','<form id="workout-form"><div class="two-col">'+field('draft-title','Workout name',draft.title,'text','required maxlength="80"')+field('draft-date','Date',draft.date,'date','required min="1970-01-01" max="'+dateKey()+'"')+'</div>'+out+first+act('picker','Add exercise','button add-ex section-gap','plus')+'</form>',act('discard','Discard draft','text-btn left')+(editingConflict?act('fork','Save as new','button'): '')+act('save','Save workout','button primary','check'),'editor');
@@ -131,7 +147,7 @@ function exercise(name){
 }
 function workoutView(id){
  const w=context().workouts.find(w=>w.id===id);if(!w){close();return}selection=id;
- open(w.title,'<p class="note">'+displayDate(w.date,{weekday:'long',year:'numeric',month:'long',day:'numeric'})+' · '+setCount(w)+' sets'+(showSample?' · Sample workout':'')+'</p>'+w.exercises.map(e=>'<section class="editor-block"><div class="editor-title"><strong>'+h(e.name)+'</strong></div>'+e.sets.map((s,i)=>'<div class="detail-set"><span>Set '+(i+1)+'</span><strong>'+setText(e,s)+'</strong></div>').join('')+'</section>').join(''),(!showSample?act('delete-ask','Delete','text-btn left','trash',id)+act('edit','Edit','button','pencil',id):'')+act('repeat','Use exercises','button','copy',id),'workout');
+ open(w.title,'<p class="note">'+displayDate(w.date,{weekday:'long',year:'numeric',month:'long',day:'numeric'})+' · '+setCount(w)+' sets'+(showSample?' · Sample workout':'')+'</p>'+w.exercises.map(e=>'<section class="editor-block"><div class="editor-title"><strong>'+h(e.name)+'</strong></div>'+setRows(e,e.sets)+referencePanel(context().workouts,e,w,unit(),true)+'</section>').join(''),(!showSample?act('delete-ask','Delete','text-btn left','trash',id)+act('edit','Edit','button','pencil',id):'')+act('repeat','Use exercises','button','copy',id),'workout');
 }
 function loadWorkout(id,copy=false,replace=false){
  const w=context().workouts.find(x=>x.id===id);if(!w)return;
@@ -249,7 +265,12 @@ async function saveEntry(remove=false){
    saving=false;setSource(false);flash(remove?'Entry deleted.':'Entry saved.');
  }finally{saving=false}
 }
+const hosted=location.origin==='https://pirangitharun.github.io'&&location.pathname.startsWith('/get-set-log/');
+const fitnessEdits=new Set(['quick','log','log-move','new-entry','edit-entry','body-goal','repeat','edit',
+ 'save-entry','confirm-entry-delete','save','fork','delete','restore-backup','custom','create-move','import-now']);
 async function action(a,v){
+ if(hosted&&!aws.signedIn()&&fitnessEdits.has(a)){signInDialog();return}
+
  switch(a){
  case 'body-goal':openEntry('goal',{id:goalId,createdAt:new Date().toISOString(),...journal.find(e=>e.id===goalId),kind:'goal'});break;
  case 'quick':open('Log activity','<div class="quick-grid">'+act('log',draft?'Resume workout':'Workout','button green','dumbbell')+Object.entries(kinds).map(([key,label])=>act('new-entry',label,'button','plus',key)).join('')+'</div>');break;
@@ -310,7 +331,12 @@ document.addEventListener('input',e=>{
  if(el.id==='history-search'){historyQ=el.value;$('#history-results').innerHTML=historyResults(context(),historyQ)}
  if(el.id==='picker-search'){pickerQ=el.value;$('#picker-list').innerHTML=pickerResults()}
  if(el.id==='draft-title'||el.id==='draft-date'||el.hasAttribute('data-set')){
-   if(el.id==='draft-title')draft.title=el.value;else if(el.id==='draft-date')draft.date=el.value;else draft.exercises[+el.dataset.ex].sets[+el.dataset.set][el.dataset.key]=el.value;
+   if(el.id==='draft-title')draft.title=el.value;else if(el.id==='draft-date'){
+     draft.date=el.value;
+     dialog.querySelectorAll('[data-reference]').forEach(element=>{
+       element.innerHTML=referencePanel(live,draft.exercises[Number(element.dataset.reference)],draft,draft.unit);
+     });
+   }else draft.exercises[+el.dataset.ex].sets[+el.dataset.set][el.dataset.key]=el.value;
    draft.mutation=crypto.randomUUID();keepDraft();
  }
  }catch(err){showError(err)}
@@ -340,6 +366,6 @@ async function start(){
    try{setup=aws.connectionLink(location.href)}catch(e){issue=e.message}history.replaceState(null,'',location.pathname);
  }
  tab=['history','library','progress','reports','goal'].includes(location.hash.slice(1))?location.hash.slice(1):'overview';
- render();if(setup)reviewSetup(setup);if(issue)flash(issue);await refreshCloud();
+ render();if(setup)reviewSetup(setup);else if(hosted&&!aws.signedIn())signInDialog();if(issue)flash(issue);await refreshCloud();
 }
 start().catch(showError);
