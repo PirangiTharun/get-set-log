@@ -45,6 +45,8 @@ function render(){
  if(tab==='progress')main.innerHTML=progress(ctx);
  if(tab==='reports')main.innerHTML=reportsPage(reports,connected);
  document.title='Setform · '+({overview:'Overview',library:'Exercise library',progress:'Training progress',history:'History',reports:'AI reports'}[tab]);
+ if(!connected)main.querySelector('.pagehead')?.insertAdjacentHTML('beforeend',
+   act('top-signin','Sign in','button green header-signin','user'));
  if(syncStatus){const p=document.createElement('p');p.className='error';p.textContent=syncStatus;main.querySelector('.pagehead')?.after(p)}
 }
 function navigate(name){
@@ -276,6 +278,10 @@ async function action(a,v){
  case 'delete-ask':open('Delete workout?','<p>Delete “'+h(live.find(w=>w.id===v).title)+'” from your history and progress charts?</p>',act('view-workout','Keep workout','button','',v)+act('delete','Delete workout','button danger','trash',v),'confirm');break;
  case 'delete':{const w=live.find(x=>x.id===v);if(!w)break;await commit({id:w.id,deleted:true},w.revision||0,crypto.randomUUID());close();flash('Workout deleted.');break}
  case 'sync':await refreshCloud();settings();if(syncStatus)throw Error(syncStatus);flash('AWS journal refreshed.');break;
+ case 'top-signin':
+   if(aws.config()){await aws.signIn();break}
+   open('Connect to Setform','<p class="note">On this browser, connect once using the ConnectTracker link from your AWS CloudFormation stack’s Outputs tab.</p><label class="field section-gap">ConnectTracker URL<input id="setup-url" type="url" placeholder="https://…"></label>',act('paste-setup','Continue','button green'),'setup');
+   break;
  case 'signin':await aws.signIn();break;case 'signout':await aws.endSession();break;
  case 'paste-setup':reviewSetup(aws.connectionLink($('#setup-url').value));break;case 'connect':aws.useConfig(setup);await aws.signIn();break;
  case 'import':open('Copy device entries?','<p>Copy '+devices().length+' workouts and '+deviceEntries().length+' other entries into your signed-in AWS journal? This includes meal notes for scheduled AI reviews. Existing IDs are skipped.</p>',act('settings','Cancel','button')+act('import-now','Copy entries','button green'),'confirm');break;
