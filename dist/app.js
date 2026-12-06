@@ -19,6 +19,7 @@ const deviceEntries=()=>read('setform.journal.device',[]);
 const filters={q:'',group:'All groups',sort:'frequent'};
 const unit=()=>prefs.unit||'kg';
 const scope=()=>aws.signedIn()?aws.config().client+'.'+aws.signedIn():'device';
+const accountName=()=>read('setform.name.'+scope(),'');
 const draftKey=()=>'setform.draft.'+scope();
 const cacheKey=()=>'setform.cache.'+scope();
 const devices=()=>Object.keys(localStorage).filter(k=>k.startsWith('setform.workout.')).map(k=>read(k,null)).filter(Boolean);
@@ -35,7 +36,7 @@ function showError(err){
  else flash(message);
 }
 function render(){
- const ctx=context();$('#sidebar').innerHTML=sidebar(tab,!!aws.signedIn());
+ const ctx=context();$('#sidebar').innerHTML=sidebar(tab,!!aws.signedIn(),accountName());
  const entries=showSample?[]:journal.filter(e=>e.kind!=='report');
  const reports=journal.filter(e=>e.kind==='report'&&e.text);
  const connected=!!aws.signedIn();
@@ -44,7 +45,9 @@ function render(){
  if(tab==='library')main.innerHTML=library(ctx,filters);
  if(tab==='progress')main.innerHTML=progress(ctx);
  if(tab==='reports')main.innerHTML=reportsPage(reports,connected);
- document.title='Setform · '+({overview:'Overview',library:'Exercise library',progress:'Training progress',history:'History',reports:'AI reports'}[tab]);
+ document.title='Get Set Log · '+({overview:'Overview',library:'Exercise library',progress:'Training progress',history:'History',reports:'AI reports'}[tab]);
+ if(connected)main.querySelector('.pagehead')?.insertAdjacentHTML('beforeend',
+   '<div class="mobile-account">'+act('profile-name',h(accountName()||'Set display name'),'button','user')+act('signout','Sign out','button')+'</div>');
  if(!connected)main.querySelector('.pagehead')?.insertAdjacentHTML('beforeend',
    act('top-signin','Sign in','button green header-signin','user'));
  if(syncStatus){const p=document.createElement('p');p.className='error';p.textContent=syncStatus;main.querySelector('.pagehead')?.after(p)}
@@ -171,7 +174,7 @@ async function refreshCloud(){
    journal=records;needsUpdate=false;render();
  }
  catch(e){
-   if(e.status===404){needsUpdate=true;syncStatus='Update your Setform CloudFormation stack for activity logs and AI reports. Download the template in Settings.'}
+   if(e.status===404){needsUpdate=true;syncStatus='Update your Get Set Log CloudFormation stack for activity logs and AI reports. Download the template in Settings.'}
    else syncStatus='Cloud refresh paused. '+e.message;
    render();
  }
@@ -186,10 +189,10 @@ function reviewSetup(c){
  setup=c;open('Connect your AWS backend','<p>Use this Cognito sign-in and API for your journal. Your device workouts stay available separately until you copy them.</p><p class="note section-gap">'+h(c.domain)+'<br>'+h(c.api)+'</p>',act('close','Cancel','button')+act('connect','Connect and sign in','button green','cloud'),'setup');
 }
 function backup(){
- open('Workout backup','<section class="section-block"><h3>Download workouts</h3><p class="note">Save the '+live.length+' workouts in your personal journal as a JSON file.</p>'+act('export-backup','Download backup','button','book')+'</section><section class="section-block"><h3>Restore to this device</h3><p class="note">Choose a Setform backup to add its saved workouts to this browser. Existing workouts are kept. You can copy restored workouts to AWS from Settings after signing in.</p><label class="field">Backup file<input id="backup-file" type="file" accept=".json,application/json"></label>'+act('restore-backup','Restore workouts','button','copy')+'</section>',act('settings','Back to settings','button'),'backup');
+ open('Workout backup','<section class="section-block"><h3>Download workouts</h3><p class="note">Save the '+live.length+' workouts in your personal journal as a JSON file.</p>'+act('export-backup','Download backup','button','book')+'</section><section class="section-block"><h3>Restore to this device</h3><p class="note">Choose a Get Set Log backup to add its saved workouts to this browser. Existing workouts are kept. You can copy restored workouts to AWS from Settings after signing in.</p><label class="field">Backup file<input id="backup-file" type="file" accept=".json,application/json"></label>'+act('restore-backup','Restore workouts','button','copy')+'</section>',act('settings','Back to settings','button'),'backup');
 }
 async function restoreBackup(){
- const file=$('#backup-file').files[0];if(!file)throw Error('Choose a Setform backup first.');
+ const file=$('#backup-file').files[0];if(!file)throw Error('Choose a Get Set Log backup first.');
  if(file.size>16*1024*1024)throw Error('Choose a backup smaller than 16 MB.');
  const records=parseBackup(await file.text());let count=0;
  for(const w of records){
@@ -280,8 +283,12 @@ async function action(a,v){
  case 'sync':await refreshCloud();settings();if(syncStatus)throw Error(syncStatus);flash('AWS journal refreshed.');break;
  case 'top-signin':
    if(aws.config()){await aws.signIn();break}
-   open('Connect to Setform','<p class="note">On this browser, connect once using the ConnectTracker link from your AWS CloudFormation stack’s Outputs tab.</p><label class="field section-gap">ConnectTracker URL<input id="setup-url" type="url" placeholder="https://…"></label>',act('paste-setup','Continue','button green'),'setup');
+   open('Connect to Get Set Log','<p class="note">On this browser, connect once using the ConnectTracker link from your AWS CloudFormation stack’s Outputs tab.</p><label class="field section-gap">ConnectTracker URL<input id="setup-url" type="url" placeholder="https://…"></label>',act('paste-setup','Continue','button green'),'setup');
    break;
+ case 'profile-name':
+   open('Display name',field('profile-display-name','Your name',accountName(),'text','maxlength="45" autocomplete="name"'),act('save-name','Save name','button green'),'profile');
+   break;
+ case 'save-name':write('setform.name.'+scope(),$('#profile-display-name').value.trim());close();break;
  case 'signin':await aws.signIn();break;case 'signout':await aws.endSession();break;
  case 'paste-setup':reviewSetup(aws.connectionLink($('#setup-url').value));break;case 'connect':aws.useConfig(setup);await aws.signIn();break;
  case 'import':open('Copy device entries?','<p>Copy '+devices().length+' workouts and '+deviceEntries().length+' other entries into your signed-in AWS journal? This includes meal notes for scheduled AI reviews. Existing IDs are skipped.</p>',act('settings','Cancel','button')+act('import-now','Copy entries','button green'),'confirm');break;
