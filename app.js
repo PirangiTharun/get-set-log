@@ -1,7 +1,8 @@
 import {byName,dateKey,displayDate,allExercises,escapeHtml as h,displayLoad,unitFactor,formatNum,newest,sampleWorkouts,setCount,series} from './model.js';
 import {icon} from './icons.js';
 import {chartState} from './chart.js';
-import {sidebar,overview,library,historyView,progress,libraryResults,historyResults,ranked,tile,star,act,opts,search,empty} from './views.js';
+import {sidebar,library,historyView,progress,libraryResults,historyResults,ranked,tile,star,act,opts,search,empty} from './views.js';
+import {dashboard,journalHistory,reportsPage,entryForm,toEntry,kinds,state} from './journal.js';
 import * as aws from './cloud.js';
 import {parseBackup,downloadBackup} from './backup.js';
 
@@ -12,13 +13,16 @@ const prefs=read('setform.prefs',{}),sample=sampleWorkouts();
 let tab='overview',live=[],draft=null,showSample=false,modal='',selection='',pickerQ='',historyQ='',customReturn='',setup=null;
 let syncStatus='',saving=false,toastTimer,editingConflict=false;
 let writeEpoch=0;
+let journal=[],editingEntry,searchWorkouts=false,entryMutation,needsUpdate=false;
+const journalKey=()=>'setform.journal.'+scope();
+const deviceEntries=()=>read('setform.journal.device',[]);
 const filters={q:'',group:'All groups',sort:'frequent'};
 const unit=()=>prefs.unit||'kg';
 const scope=()=>aws.signedIn()?aws.config().client+'.'+aws.signedIn():'device';
 const draftKey=()=>'setform.draft.'+scope();
 const cacheKey=()=>'setform.cache.'+scope();
 const devices=()=>Object.keys(localStorage).filter(k=>k.startsWith('setform.workout.')).map(k=>read(k,null)).filter(Boolean);
-function reloadLocal(){live=aws.signedIn()?read(cacheKey(),[]):devices();draft=read(draftKey(),null)}
+function reloadLocal(){live=aws.signedIn()?read(cacheKey(),[]):devices();draft=read(draftKey(),null);journal=read(journalKey(),[])}
 function context(){
  const workouts=showSample?sample:live;
  return {workouts,unit:unit(),sample:showSample,exercises:allExercises([...live,...workouts],prefs.custom||[]),favorites:prefs.favorites||[],draft};
@@ -32,12 +36,20 @@ function showError(err){
 }
 function render(){
  const ctx=context();$('#sidebar').innerHTML=sidebar(tab,!!aws.signedIn());
- main.innerHTML=tab==='overview'?overview(ctx):tab==='history'?historyView(ctx,historyQ):tab==='library'?library(ctx,filters):progress(ctx);
- document.title='Setform · '+({overview:'Training overview',library:'Exercise library',progress:'Training progress',history:'Workout history'}[tab]);
+ const entries=showSample?[]:journal.filter(e=>e.kind!=='report');
+ const reports=journal.filter(e=>e.kind==='report'&&e.text);
+ const connected=!!aws.signedIn();
+ if(tab==='overview')main.innerHTML=dashboard(ctx,entries,showSample?[]:reports,connected);
+ if(tab==='history')main.innerHTML=searchWorkouts?historyView(ctx,historyQ)+act('all-history','All activities','button section-gap'):journalHistory(ctx,entries);
+ if(tab==='library')main.innerHTML=library(ctx,filters);
+ if(tab==='progress')main.innerHTML=progress(ctx);
+ if(tab==='reports')main.innerHTML=reportsPage(reports,connected);
+ document.title='Setform · '+({overview:'Overview',library:'Exercise library',progress:'Training progress',history:'History',reports:'AI reports'}[tab]);
  if(syncStatus){const p=document.createElement('p');p.className='error';p.textContent=syncStatus;main.querySelector('.pagehead')?.after(p)}
 }
 function navigate(name){
- if(!['overview','history','library','progress'].includes(name))name='overview';
+ if(!['overview','history','library','progress','reports'].includes(name))name='overview';
+ searchWorkouts=false;
  tab=name;if(location.hash!=='#'+name)location.hash=name;render();window.scrollTo({top:0});
 }
 function open(title,body,foot='',kind=''){
@@ -148,14 +160,25 @@ async function save(fork=false){
 async function refreshCloud(){
  if(!aws.signedIn())return;
  const owner=scope(),epoch=writeEpoch;
- try{const list=await aws.fetchWorkouts();if(owner!==scope()||epoch!==writeEpoch)return;live=list;write(cacheKey(),list);syncStatus='';render()}
- catch(e){syncStatus='Cloud refresh paused. '+e.message;render()}
+ try{
+   const list=await aws.fetchWorkouts();
+   if(owner!==scope()||epoch!==writeEpoch)return;
+   live=list;write(cacheKey(),list);syncStatus='';render();
+   const records=await aws.fetchWorkouts('/workouts/journal');
+   if(owner!==scope()||epoch!==writeEpoch)return;
+   journal=records;needsUpdate=false;render();
+ }
+ catch(e){
+   if(e.status===404){needsUpdate=true;syncStatus='Update your Setform CloudFormation stack for activity logs and AI reports. Download the template in Settings.'}
+   else syncStatus='Cloud refresh paused. '+e.message;
+   render();
+ }
 }
 function settings(){
  const signed=!!aws.signedIn(),cfg=aws.config();
  const state=signed?'Connected to your private AWS journal.':cfg?'Your AWS backend is ready to sign in.':'Workouts are saved in this browser on this device.';
- const actions=signed?act('sync','Refresh from AWS','button','cloud')+(devices().length?act('import','Copy device workouts','button','copy'):'')+act('signout','Sign out','button'):cfg?act('signin','Sign in to AWS','button green','cloud'):'';
- open('Settings','<section class="section-block"><div class="card-head"><div><h3>Weight unit</h3><p class="note">Applies to workout entries and charts.</p></div><div class="switcher">'+['kg','lb'].map(u=>act('unit',u,unit()===u?'on':'','',u)).join('')+'</div></div></section><section class="section-block"><h3>Workout storage</h3><p class="note account-state">'+state+'</p><div class="button-group">'+actions+'</div></section><section class="section-block"><h3>Connect DynamoDB</h3><p class="note">Deploy the tracker stack in your AWS Console. It creates the database, sign-in, and protected API. Open the stack’s ConnectTracker output to connect this browser.</p><div class="button-group"><a class="button" href="./setform-stack.json" download>Download AWS template</a><a class="button" target="_blank" rel="noopener" href="https://ap-south-1.console.aws.amazon.com/cloudformation/home?region=ap-south-1#/stacks/create/template">Open CloudFormation</a></div><details><summary>Console setup steps</summary><ol class="note"><li>Choose a region and upload the downloaded template in Create stack.</li><li>Name the stack and enter your email for your private sign-in invitation. Use this site origin <code>'+h(location.origin)+'</code> for SiteOrigin and <code>'+h(new URL(aws.redirect()).pathname)+'</code> for SitePath.</li><li>Review the capacity limits, optional billing alert, and IAM resources. Create the stack.</li><li>Open Outputs, then ConnectTracker. Sign in with the temporary password from AWS.</li></ol></details><details><summary>Paste a connection link</summary><label class="field">ConnectTracker URL<input id="setup-url" type="url" placeholder="https://…"></label>'+act('paste-setup','Review connection','button')+'</details></section>',act('backup','Workout backup','button','book'), 'settings');
+ const actions=signed?act('sync','Refresh from AWS','button','cloud')+(devices().length||deviceEntries().length?act('import','Copy device entries','button','copy'):'')+act('signout','Sign out','button'):cfg?act('signin','Sign in to AWS','button green','cloud'):'';
+ open('Settings','<section class="section-block"><div class="card-head"><div><h3>Weight unit</h3><p class="note">Applies to workout entries and charts.</p></div><div class="switcher">'+['kg','lb'].map(u=>act('unit',u,unit()===u?'on':'','',u)).join('')+'</div></div></section><section class="section-block"><h3>Workout storage</h3><p class="note account-state">'+state+'</p><div class="button-group">'+actions+'</div></section><section class="section-block"><h3>Connect DynamoDB</h3><p class="note">For an existing stack, choose Update and replace its template. Keep your current parameters. Scheduled reviews use Amazon Nova Lite via APAC inference, including synced meal notes.</p><div class="button-group"><a class="button" href="./setform-stack.json" download>Download AWS template</a><a class="button" target="_blank" rel="noopener" href="https://ap-south-1.console.aws.amazon.com/cloudformation/home?region=ap-south-1#/stacks/create/template">Open CloudFormation</a></div><details><summary>Console setup steps</summary><ol class="note"><li>Choose a region and upload the downloaded template in Create stack.</li><li>Name the stack and enter your email for your private sign-in invitation. Use this site origin <code>'+h(location.origin)+'</code> for SiteOrigin and <code>'+h(new URL(aws.redirect()).pathname)+'</code> for SitePath.</li><li>Review the capacity limits, optional billing alert, and IAM resources. Create the stack.</li><li>Open Outputs, then ConnectTracker. Sign in with the temporary password from AWS.</li></ol></details><details><summary>Paste a connection link</summary><label class="field">ConnectTracker URL<input id="setup-url" type="url" placeholder="https://…"></label>'+act('paste-setup','Review connection','button')+'</details></section>',act('backup','Workout backup','button','book'), 'settings');
 }
 function reviewSetup(c){
  setup=c;open('Connect your AWS backend','<p>Use this Cognito sign-in and API for your journal. Your device workouts stay available separately until you copy them.</p><p class="note section-gap">'+h(c.domain)+'<br>'+h(c.api)+'</p>',act('close','Cancel','button')+act('connect','Connect and sign in','button green','cloud'),'setup');
@@ -181,10 +204,62 @@ async function doImport(){
  const {revision,mutation,...w}=old;
  try{await commit(w,0,w.id);n++}catch(e){if(e.status!==409)throw e}
  }
- await refreshCloud();settings();flash(n+' device workout'+(n===1?'':'s')+' copied.');
+ const existing=new Set(journal.map(e=>e.id));
+ for(const entry of deviceEntries()){
+   if(existing.has(entry.id))continue;
+   try{await aws.writeEntry(entry,0,entry.id);n++}catch(e){if(e.status!==409)throw e}
+ }
+ await refreshCloud();settings();flash(n+' device '+(n===1?'entry':'entries')+' copied.');
+}
+function openEntry(kind,existing){
+ if(needsUpdate&&aws.signedIn())throw Error('Update the AWS stack using the template in Settings to sync new activity types.');
+ editingEntry=existing||{kind,id:crypto.randomUUID(),createdAt:new Date().toISOString()};
+ entryMutation=crypto.randomUUID();
+ open(kinds[kind],entryForm(kind,editingEntry,unit(),journal),
+   (existing?act('remove-entry','Delete','text-btn left','trash'):'')+act('save-entry','Save entry','button primary','check'),'entry');
+}
+async function saveEntry(remove=false){
+ const form=$('#journal-form');
+ if(!remove&&!form.reportValidity())return;
+ const entry=remove?{id:editingEntry.id,deleted:true}:toEntry(form,editingEntry,unit());
+ const revision=editingEntry.revision||0;
+ saving=true;
+ try{
+   let result;
+   if(aws.signedIn()){
+     result=await aws.writeEntry(entry,revision,entryMutation);
+   }else{
+     journal=read(journalKey(),[]);
+     const old=journal.find(e=>e.id===entry.id);
+     if((old?.revision||0)!==revision)throw Error('This entry changed in another tab. Reopen it in History.');
+     result={...entry,revision:revision+1};
+   }
+   const next=journal.filter(e=>e.id!==entry.id);
+   if(!remove)next.push(result);
+   if(!aws.signedIn())write(journalKey(),next);
+   journal=next;writeEpoch++;state.offset=0;state.filter='all';
+   if(!remove&&entry.kind!=='meal')state.metric=entry.kind;
+   if(entry.kind==='measure')state.part=Object.keys(entry).find(k=>/^[A-Z]/.test(k));
+   saving=false;setSource(false);flash(remove?'Entry deleted.':'Entry saved.');
+ }finally{saving=false}
 }
 async function action(a,v){
  switch(a){
+ case 'quick':open('Log activity','<div class="quick-grid">'+act('log',draft?'Resume workout':'Workout','button green','dumbbell')+Object.entries(kinds).map(([key,label])=>act('new-entry',label,'button','plus',key)).join('')+'</div>');break;
+ case 'new-entry':openEntry(v);break;
+ case 'edit-entry':{const row=journal.find(e=>e.id===v);if(row)openEntry(row.kind,row);break}
+ case 'water-size':$('#journal-form [name=value]').value=v;break;
+ case 'save-entry':await saveEntry();break;
+ case 'remove-entry':entryMutation=crypto.randomUUID();open('Delete entry?','<p>Remove this saved entry from your journal?</p>',act('edit-entry','Cancel','button','',editingEntry.id)+act('confirm-entry-delete','Delete','button danger'));break;
+ case 'confirm-entry-delete':await saveEntry(true);break;
+ case 'period':state.period=v;state.offset=0;render();break;
+ case 'older':state.offset++;render();break;
+ case 'newer':state.offset=Math.max(0,state.offset-1);render();break;
+ case 'pick-metric':state.metric=v;render();break;
+ case 'read-bar':$('.bar-readout').textContent=v;break;
+ case 'workout-search':searchWorkouts=true;render();break;
+ case 'all-history':searchWorkouts=false;render();break;
+ case 'refresh-reports':await refreshCloud();break;
  case 'nav':navigate(v);break;case 'source':source();break;case 'personal':setSource(false);break;case 'sample':setSource(true);break;
  case 'log':log();break;case 'editor':editor();break;case 'close':close();break;case 'settings':settings();break;
  case 'picker':pickerQ='';picker();break;case 'add-move':case 'log-move':addMovement(v);break;case 'custom':custom();break;case 'create-move':createMove();break;
@@ -203,7 +278,7 @@ async function action(a,v){
  case 'sync':await refreshCloud();settings();if(syncStatus)throw Error(syncStatus);flash('AWS journal refreshed.');break;
  case 'signin':await aws.signIn();break;case 'signout':await aws.endSession();break;
  case 'paste-setup':reviewSetup(aws.connectionLink($('#setup-url').value));break;case 'connect':aws.useConfig(setup);await aws.signIn();break;
- case 'import':open('Copy device workouts?','<p>Copy the '+devices().length+' personal workouts stored on this device into the signed-in AWS journal? Existing workout IDs are skipped.</p>',act('settings','Cancel','button')+act('import-now','Copy workouts','button green'),'confirm');break;
+ case 'import':open('Copy device entries?','<p>Copy '+devices().length+' workouts and '+deviceEntries().length+' other entries into your signed-in AWS journal? This includes meal notes for scheduled AI reviews. Existing IDs are skipped.</p>',act('settings','Cancel','button')+act('import-now','Copy entries','button green'),'confirm');break;
  case 'import-now':await doImport();break;
  case 'backup':backup();break;case 'export-backup':downloadBackup(live,dateKey());break;case 'restore-backup':await restoreBackup();break;
  }
@@ -215,6 +290,7 @@ document.addEventListener('click',async event=>{
 document.addEventListener('input',e=>{
  const el=e.target;
  try{
+ if(el.closest('#journal-form'))entryMutation=crypto.randomUUID();
  if(el.id==='lib-search'){filters.q=el.value;$('#library-results').innerHTML=libraryResults(context(),filters)}
  if(el.id==='history-search'){historyQ=el.value;$('#history-results').innerHTML=historyResults(context(),historyQ)}
  if(el.id==='picker-search'){pickerQ=el.value;$('#picker-list').innerHTML=pickerResults()}
@@ -226,11 +302,14 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
  const el=e.target;switch(el.id){
+ case 'journal-metric':state.metric=el.value;render();break;
+ case 'journal-filter':state.filter=el.value;render();break;
+ case 'journal-part':state.part=el.value;render();break;
  case 'chart-range':chartState.range=+el.value;render();break;case 'chart-name':chartState.name=el.value;render();break;case 'chart-metric':chartState.metric=el.value;render();break;
  case 'lib-group':filters.group=el.value;render();break;case 'lib-sort':filters.sort=el.value;render();break;
  }
 });
-document.addEventListener('submit',e=>{e.preventDefault();const a=e.target.id==='custom-form'?'create-move':'save';if(!saving)action(a,'').catch(showError)});
+document.addEventListener('submit',e=>{e.preventDefault();const a={'custom-form':'create-move','journal-form':'save-entry'}[e.target.id]||'save';if(!saving)action(a,'').catch(showError)});
 for(const ev of ['pointerover','focusin','pointerout','focusout'])document.addEventListener(ev,e=>{
  const p=e.target.closest('[data-tip]');if(!p)return;const tip=p.closest('.plot').querySelector('.plot-tip');
  tip.textContent=p.dataset.tip;tip.hidden=ev==='pointerout'||ev==='focusout';
@@ -238,14 +317,14 @@ for(const ev of ['pointerover','focusin','pointerout','focusout'])document.addEv
 dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault()});
 dialog.addEventListener('close',()=>{modal='';render()});
 window.addEventListener('hashchange',()=>{if(!location.hash.startsWith('#api='))navigate(location.hash.slice(1))});
-window.addEventListener('storage',e=>{if(!dialog.open&&(e.key?.startsWith('setform.workout.')||e.key===cacheKey())){reloadLocal();render()}});
+window.addEventListener('storage',e=>{if(!dialog.open&&(e.key?.startsWith('setform.workout.')||e.key===cacheKey()||e.key===journalKey())){reloadLocal();render()}});
 async function start(){
  let issue='';try{if(await aws.finishSignIn()){prefs.sample=false;savePrefs()}}catch(e){issue=e.message}
  reloadLocal();showSample=prefs.sample??(!live.length&&!aws.signedIn());
  if(location.hash.startsWith('#api=')){
    try{setup=aws.connectionLink(location.href)}catch(e){issue=e.message}history.replaceState(null,'',location.pathname);
  }
- tab=['history','library','progress'].includes(location.hash.slice(1))?location.hash.slice(1):'overview';
+ tab=['history','library','progress','reports'].includes(location.hash.slice(1))?location.hash.slice(1):'overview';
  render();if(setup)reviewSetup(setup);if(issue)flash(issue);await refreshCloud();
 }
 start().catch(showError);
