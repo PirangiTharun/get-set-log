@@ -1,11 +1,22 @@
 const CFG='setform.cloud',AUTH='setform.auth',FLOW='setform.signin';
+// Public identifiers for the hosted Setform deployment.
+const hostedConfig={
+ api:'https://g9wyn94uw5.execute-api.ap-south-1.amazonaws.com',
+ domain:'https://setform-fc7a66b0-f0ab-11f1-80ad-0affda280757.auth.ap-south-1.amazoncognito.com',
+ client:'57o6qntmtdm593mku3l1k4tfgm'
+};
 function read(store,key){try{return JSON.parse(store.getItem(key))}catch{return null}}
 function configuration(input){
  const {api,domain,client}=input||{};
  if(!/^https:\/\/[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com$/.test(api)||!/^https:\/\/[a-z0-9-]+\.auth\.[a-z0-9-]+\.amazoncognito\.com$/.test(domain)||!/^[a-z0-9]{10,64}$/.test(client))throw Error('The AWS connection link is incomplete. Open ConnectTracker from your stack outputs.');
  return {api,domain,client};
 }
-export function config(){const c=read(localStorage,CFG);return c?configuration(c):null}
+export function config(){
+ const saved=read(localStorage,CFG);
+ if(saved)return configuration(saved);
+ return location.origin==='https://pirangitharun.github.io'&&location.pathname.startsWith('/get-set-log/')
+   ?configuration(hostedConfig):null;
+}
 export function connectionLink(value){
  const u=new URL(value,location.href),p=new URLSearchParams(u.hash.slice(1));
  return configuration({api:p.get('api'),domain:p.get('domain'),client:p.get('client')});
