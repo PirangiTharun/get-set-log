@@ -97,7 +97,7 @@ r["ReportFunction"] = resource("Lambda::Function", Handler="index.handler", Runt
     Timeout=120, MemorySize=256, Role=attr("ReportRole","Arn"),
     LoggingConfig={"LogGroup":ref("Logs")},
     Environment={"Variables":{"TABLE_NAME":ref("Workouts"), "POOL_ID":ref("Pool")}},
-    Code={"ZipFile":(ROOT/"aws/reports.py").read_text(encoding="utf-8")})
+    Code={"ZipFile":"\n\n".join((ROOT/"aws"/name).read_text(encoding="utf-8") for name in ("report_format.py","reports.py"))})
 r["ScheduleRole"] = service_role("scheduler", [
     {"Effect":"Allow","Action":"lambda:InvokeFunction","Resource":attr("ReportFunction","Arn")}])
 for period, expression in [("week","0 21 ? * SUN *"),("month","0 21 L * ? *"),("year","0 21 31 DEC ? *")]:
@@ -160,4 +160,4 @@ template = {
     "UserPoolId":{"Value":ref("Pool")},"ApiEndpoint":{"Value":attr("Api","ApiEndpoint")}
   }
 }
-(ROOT/"dist/setform-stack.json").write_text(json.dumps(template,indent=2)+"\n",encoding="utf-8")
+(ROOT/"dist/setform-stack.json").write_text(json.dumps(template,separators=(",",":"))+"\n",encoding="utf-8")

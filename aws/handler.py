@@ -8,6 +8,8 @@ from decimal import Decimal
 import boto3
 from botocore.exceptions import ClientError
 
+GOAL_ID = "00000000-0000-4000-8000-000000000001"
+
 table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
 
 
@@ -85,7 +87,15 @@ def journal_entry(w, key):
         raise ValueError()
     kind = w["kind"]
     result = {"id": key, "date": day.isoformat(), "kind": kind}
-    if kind == "run":
+    if (kind == "goal") != (key == GOAL_ID):
+        raise ValueError()
+    if kind == "goal":
+        result.update(heightCm=bounded(w["heightCm"], 50, 300), startingKg=bounded(w["startingKg"], 1, 1000),
+                      goal=clean_text(w["goal"], 1200))
+        if w["gender"] not in ("male", "female"):
+            raise ValueError()
+        result["gender"] = w["gender"]
+    elif kind == "run":
         result.update(km=bounded(w["km"], Decimal("0.01"), 1000), seconds=bounded(w["seconds"], 1, 604800, True))
     elif kind == "measure":
         for part in ("Chest", "Waist", "Hips", "Arm", "Thigh", "Calf", "Shoulders", "Forearm"):
@@ -127,7 +137,7 @@ def handler(event, context):
             if cursor:
                 args["ExclusiveStartKey"] = {"owner": owner, "id": guid(cursor)}
             result = table.query(**args)
-            return reply(200, {"items": [public(i) for i in result["Items"] if not i.get("deleted")],
+            return reply(200, {"items": [public(i) for i in result["Items"] if not i.get("deleted") or i["id"] == GOAL_ID],
                                "cursor": result.get("LastEvaluatedKey", {}).get("id")})
         if route not in ("PUT /workouts/{id}", "PUT /workouts/journal/{id}"):
             return reply(404, {"error": "Unknown route"})

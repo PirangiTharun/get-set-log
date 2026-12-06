@@ -33,9 +33,10 @@ export function toEntry(form,base,unit){
  for(const [key,value] of Object.entries(values)){
    if(key==='date'||value==='')continue;
    if(!value.trim())throw Error('Please enter a value.');
-   row[key]=['name','amount','meal','note'].includes(key)?value.trim():Number(value);
+   row[key]=['name','amount','meal','note','goal','gender'].includes(key)?value.trim():Number(value);
  }
  if(row.kind==='weight')row.value=Number((row.value/unitFactor(unit)).toFixed(5));
+ if(row.kind==='goal')row.startingKg=Number((row.startingKg/unitFactor(unit)).toFixed(5));
  if(row.kind==='run'){
    row.seconds+=row.minutes*60;
    delete row.minutes;
@@ -43,6 +44,16 @@ export function toEntry(form,base,unit){
  }
  if(row.kind==='measure'&&!parts.some(p=>row[p]))throw Error('Enter at least one measurement.');
  return row;
+}
+export function goalForm(goal,unit,history){
+ const latest=history.filter(e=>e.kind==='weight').sort(byDate).at(-1);
+ return '<form id="journal-form" class="journal-form"><input type="hidden" name="date" value="'+dateKey()+'">'+
+   '<div class="two-col equal">'+numeric('heightCm','Height (cm)',goal.heightCm??'',50,300)+
+   numeric('startingKg','Starting weight ('+unit+')',goal.startingKg?displayLoad(goal.startingKg,unit):'',unitFactor(unit),1000*unitFactor(unit))+'</div>'+
+   '<label class="field">Gender<select required name="gender">'+opts([['','Select gender'],['male','Male'],['female','Female']],goal.gender||'')+'</select></label>'+
+   '<label class="field">How do you want your body to change?<textarea name="goal" required maxlength="1200" rows="4">'+h(goal.goal)+'</textarea></label>'+
+   (latest?'<p class="note">Latest logged weight · '+displayLoad(latest.value,unit)+' '+unit+'</p>':'')+
+   '<p class="note">Your goal and these details are sent to Amazon Bedrock for your scheduled reviews.</p></form>';
 }
 function describe(row,unit){
  switch(row.kind){
@@ -73,17 +84,37 @@ export function periodRange(period,offset=0,today=dateKey()){
 const periodTabs=()=>'<div class="switcher">'+Object.entries(periods).map(([value,label])=>act('period',label,state.period===value?'on':'','',value)).join('')+'</div>';
 function reportCard(report,connected){
  const schedule={week:'Sundays',month:'The last day of each month',year:'December 31'}[state.period];
- const content=report?.text?'<p class="note">'+stamp(report.start)+' – '+stamp(report.date)+'</p><p class="report-text">'+h(report.text)+'</p>':
+ const content=report?'<p class="note">'+stamp(report.start)+' – '+stamp(report.date)+'</p>'+
+   (report.report?'<p class="report-text">'+h(report.report.summary.text)+'</p>':legacyReport(report)):
    '<p class="note">'+(connected?schedule+' at 9 p.m. IST · Reports appear here for periods with synced entries.':'Sign in to your updated AWS journal to receive scheduled reviews.')+'</p>';
  return '<section class="card ai-review"><div class="card-head"><h2>AI review</h2>'+act('nav','All reports','text-btn','','reports')+'</div>'+content+'</section>';
 }
-export function reportsPage(reports,connected){
- const rows=reports.filter(r=>r.period===state.period&&r.text).sort((a,b)=>b.date.localeCompare(a.date));
- return '<header class="pagehead"><h1>AI reports</h1>'+act(connected?'refresh-reports':'settings',connected?'Refresh':'Sign in','button','cloud')+'</header><div class="period-line">'+periodTabs()+'</div><p class="note">Nova Lite · 9 p.m. IST on Sundays, month-end and December 31. Reviews use synced entries available at that time, including a sample of meal notes.</p><div class="report-list">'+
- (rows.map((r,i)=>'<details class="card" '+(!i?'open':'')+'><summary>'+stamp(r.start)+' – '+stamp(r.date)+'</summary><p class="report-text">'+h(r.text)+'</p></details>').join('')||empty('No reports yet',connected?'Your next scheduled review will appear here.':'Connect your AWS journal in Settings.'))+'</div>';
+const legacyReport=r=>'<p class="report-text">'+h(r.text)+'</p>';
+const statuses={trending_toward_goal:'Trending toward goal',mixed:'Mixed progress',trending_away_from_goal:'Trending away from goal',
+ insufficient_data:'Too early to tell',no_goal_set:'No goal set'};
+function reportDetails(item,ctx,entries){
+ const report=item.report;
+ if(!report)return legacyReport(item);
+ const labels={highlights:'Highlights',nutrition_insights:'Food insights',cautions:'Cautions',recommendations:'Recommendations',data_gaps:'Data gaps'};
+ const cards=Object.entries(labels).map(([key,label])=>report[key].length?
+   '<section class="review-section review-'+key+'"><h3>'+label+'</h3><div class="review-grid">'+report[key].map(card=>
+     '<article><strong>'+h(card.title)+'</strong><p>'+h(card.text)+'</p></article>').join('')+'</div></section>':'').join('');
+ const rows=[...ctx.workouts,...entries].filter(row=>row.date>=item.start&&row.date<=item.date).sort(byDate);
+ const charts=report.recommended_charts.map(id=>{
+   const chart=item.charts?.[id];
+   return chart?'<section class="review-section"><h3>'+h(chart.label)+'</h3>'+
+     plot(rows,chart.metric,ctx.unit,item.start,item.date,item.period,chart.part,chart.lift)+'</section>':'';
+ }).join('');
+ return '<p class="report-text">'+h(report.summary.text)+'</p><section class="review-section review-goal"><h3>Goal progress</h3><strong>'+
+   h(statuses[report.goal_progress.status])+'</strong><p>'+h(report.goal_progress.assessment.text)+'</p></section>'+cards+charts;
 }
-function plot(rows,metric,unit,start,end){
- const year=state.period==='year';
+export function reportsPage(reports,connected,ctx,entries){
+ const rows=reports.filter(r=>r.period===state.period).sort((a,b)=>b.date.localeCompare(a.date));
+ return '<header class="pagehead"><h1>AI reports</h1>'+act(connected?'refresh-reports':'settings',connected?'Refresh':'Sign in','button','cloud')+'</header><div class="period-line">'+periodTabs()+'</div><p class="note">Nova Lite · 9 p.m. IST on Sundays, month-end and December 31. Reviews use synced entries available at that time, including a sample of meal notes.</p><div class="report-list">'+
+ (rows.map((r,i)=>'<details class="card" '+(!i?'open':'')+'><summary>'+stamp(r.start)+' – '+stamp(r.date)+'</summary>'+reportDetails(r,ctx,entries)+'</details>').join('')||empty('No reports yet',connected?'Your next scheduled review will appear here.':'Connect your AWS journal in Settings.'))+'</div>';
+}
+function plot(rows,metric,unit,start,end,period=state.period,part=state.part,lift=''){
+ const year=period==='year';
  const buckets=new Map();
  for(let day=start;day<=end;day=daysAgo(-1,asDate(day))){
    const key=year?day.slice(0,7):day;
@@ -93,6 +124,8 @@ function plot(rows,metric,unit,start,end){
  const values=[...buckets].map(([key,list])=>{
    let value;
    if(metric==='volume')value=list.filter(e=>!e.kind).reduce((n,e)=>n+volume(e)*unitFactor(unit),0);
+   if(metric==='lift')value=Math.max(0,...list.filter(e=>!e.kind).flatMap(e=>e.exercises)
+     .filter(e=>e.name===lift&&e.mode==='load').flatMap(e=>e.sets.map(s=>s.weight*unitFactor(unit))));
    if(metric==='run')value=sum(list.filter(e=>e.kind==='run'),'km');
    if(metric==='pace'){
      const runs=list.filter(e=>e.kind==='run');
@@ -101,20 +134,20 @@ function plot(rows,metric,unit,start,end){
    if(metric==='water')value=sum(list.filter(e=>e.kind==='water'),'value');
    if(metric==='supplement')value=list.filter(e=>e.kind==='supplement').length;
    if(metric==='weight')value=list.filter(e=>e.kind==='weight').at(-1)?.value*unitFactor(unit);
-   if(metric==='measure')value=list.filter(e=>e.kind==='measure'&&e[state.part]).at(-1)?.[state.part];
+   if(metric==='measure')value=list.filter(e=>e.kind==='measure'&&e[part]).at(-1)?.[part];
    return {key,label:year?displayDate(key+'-01',{month:'short'}):displayDate(key),value};
  });
  const data=values.filter(p=>p.value>0);
  if(!data.length)return empty('No data for this chart','Choose another metric or period.');
- const suffix={volume:unit,weight:unit,water:'ml',run:'km',pace:'/km',measure:'cm',supplement:'doses'}[metric];
+ const suffix={volume:unit,lift:unit,weight:unit,water:'ml',run:'km',pace:'/km',measure:'cm',supplement:'doses'}[metric];
  const print=n=>(metric==='pace'?duration(Math.round(n)):formatNum(n,2))+' '+suffix;
  const max=Math.max(...data.map(p=>p.value));
  const baseline=['weight','measure','pace'].includes(metric)?Math.min(...data.map(p=>p.value))*.95:0;
- const label=values.map((p,i)=>'<span class="bar-slot">'+(p.value>0?'<button type="button" data-act="read-bar" data-value="'+h(p.label+' · '+print(p.value))+'" aria-label="'+h(p.label+' '+print(p.value))+'" style="height:'+Math.max(3,100*(p.value-baseline)/(max-baseline))+'%"></button>':'')+'</span>').join('');
+ const label=values.map(p=>'<span class="bar-slot">'+(p.value>0?'<button type="button" data-act="read-bar" data-value="'+h(p.label+' · '+print(p.value))+'" aria-label="'+h(p.label+' '+print(p.value))+'" style="height:'+Math.max(3,100*(p.value-baseline)/(max-baseline))+'%"></button>':'')+'</span>').join('');
  const last=data.at(-1);
- return '<div class="bar-readout" aria-live="polite">'+last.label+' · '+print(last.value)+'</div><div class="bars">'+label+'</div><div class="axis"><span>'+values[0].label+'</span><span>'+values.at(-1).label+'</span></div><p class="meta">'+(baseline?'Scale starts at '+print(baseline)+' · ':'')+(year?'Monthly':'Daily')+' '+({weight:'last reading',measure:'last reading',pace:'average pace',supplement:'logged doses'}[metric]||'totals')+'</p>';
+ return '<div class="journal-plot"><div class="bar-readout" aria-live="polite">'+last.label+' · '+print(last.value)+'</div><div class="bars">'+label+'</div><div class="axis"><span>'+values[0].label+'</span><span>'+values.at(-1).label+'</span></div><p class="meta">'+(baseline?'Scale starts at '+print(baseline)+' · ':'')+(year?'Monthly':'Daily')+' '+({lift:'top weight',weight:'last reading',measure:'last reading',pace:'average pace',supplement:'logged doses'}[metric]||'totals')+'</p></div>';
 }
-export function dashboard(ctx,entries,reports,connected){
+export function dashboard(ctx,entries,reports,connected,goal){
  const [start,end]=periodRange(state.period,state.offset);
  const rows=[...ctx.workouts,...entries].filter(e=>e.date>=start&&e.date<=end).sort(byDate);
  const workouts=rows.filter(e=>!e.kind),runs=rows.filter(e=>e.kind==='run'),weights=rows.filter(e=>e.kind==='weight');
@@ -133,6 +166,8 @@ export function dashboard(ctx,entries,reports,connected){
    supplements.get(e.name).add(e.date);
  }
  return heading('Overview',ctx.sample)+'<section class="hero journal-hero"><div><div class="eyebrow">'+displayDate(dateKey(),{weekday:'long',month:'long',day:'numeric'})+'</div><h2>Training journal</h2><div class="button-group">'+act('quick','Log activity','button primary','plus')+(ctx.draft?act('log','Resume workout','button resume'):'')+'</div></div></section>'+
+ '<section class="card body-goal"><div class="card-head"><h2>Body goal</h2>'+act('body-goal',goal?.goal?'Edit goal':'Set goal','button','pencil')+'</div>'+
+ (goal?.goal?'<p>'+h(goal.goal)+'</p>':'<p class="note">Tell your AI review what you’re working toward.</p>')+'</section>'+
  '<div class="period-line">'+periodTabs()+'<div class="date-step">'+act('older','‹','icon-btn')+'<span>'+stamp(start)+' – '+stamp(end)+'</span>'+(state.offset?act('newer','›','icon-btn'):'' )+'</div></div>'+
  '<div class="metrics journal-metrics">'+cards.map(([name,value,note,key])=>'<button class="metric" data-act="pick-metric" data-value="'+key+'"><span class="metric-label">'+name+'</span><div class="metric-value">'+value+'</div><span class="meta">'+note+'</span></button>').join('')+'</div>'+
  '<div class="dashboard-grid"><section class="card"><div class="card-head"><h2>Trends</h2><select id="journal-metric" aria-label="Trend metric">'+controls+'</select></div>'+
