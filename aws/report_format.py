@@ -1,5 +1,7 @@
 """Prompt, response contract, and validation for structured fitness reviews."""
 
+import json
+
 REPORT_PROMPT = """You are the reporting coach for Get Set Log. Review the user's fitness journal
 for the supplied weekly, monthly, or yearly period.
 
@@ -84,3 +86,37 @@ def validate_report(report, evidence, chart_ids, goal):
     if (report["goal_progress"]["status"] == "no_goal_set") != (goal is None):
         raise ValueError("Incorrect goal status")
     return report
+
+
+def parse_report(text, data, charts):
+    if text.startswith("```") and text.endswith("```") and "\n" in text:
+        text = text.split("\n",1)[1].rsplit("```",1)[0].strip()
+    report = json.loads(text)
+    if isinstance(report, dict):
+        for section in SECTIONS + ["recommended_charts"]:
+            report.setdefault(section, [])
+    return validate_report(report,data["evidence"],charts,data["bodyGoal"])
+
+
+def request_report(model, data, charts):
+    example = {"summary":{"text":"You logged two workouts.","evidence_ids":["coverage"]},
+               "goal_progress":{"status":"no_goal_set","assessment":{"text":"No goal is set.","evidence_ids":[]}},
+               "recommended_charts":[], **{section:[] for section in SECTIONS}}
+    system = (REPORT_PROMPT+"\nSchema:\n"+json.dumps(REPORT_SCHEMA,separators=(",",":"))+
+              "\nExample of the shape only. Use the actual input, including the goal status.\n"+json.dumps(example))
+    payload = json.dumps(data,ensure_ascii=False)
+    for attempt in range(2):
+        answer = model.converse(modelId="apac.amazon.nova-lite-v1:0",
+            system=[{"text":system}],messages=[{"role":"user","content":[{"text":payload}]}],
+            inferenceConfig={"maxTokens":3072,"temperature":0})
+        content = answer["output"]["message"]["content"]
+        text = "".join(block.get("text","") for block in content).strip()
+        try:
+            return parse_report(text,data,charts)
+        except ValueError as error:
+            reason = "Invalid JSON" if isinstance(error,json.JSONDecodeError) else str(error)
+            print("Report validation rejected attempt",attempt+1,reason,answer.get("stopReason",""))
+            system += ("\nThe previous response was rejected: "+reason+
+                       ". Return only one JSON object. Include all required properties. "
+                       "Use exact enum strings and short text. Use empty arrays when unsure.")
+    raise ValueError("Bedrock returned invalid report data twice")

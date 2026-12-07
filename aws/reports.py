@@ -175,14 +175,7 @@ def generate(table, model, user, period, bounds):
             return
         raise
     try:
-        answer = model.converse(modelId="apac.amazon.nova-lite-v1:0",
-            system=[{"text":REPORT_PROMPT+"\nSchema:\n"+json.dumps(REPORT_SCHEMA,separators=(",",":"))}],
-            messages=[{"role":"user","content":[{"text":json.dumps(data,ensure_ascii=False)}]}],
-            inferenceConfig={"maxTokens":3072,"temperature":0.2})
-        text = answer["output"]["message"]["content"][0]["text"].strip()
-        if text.startswith("```") and text.endswith("```"):
-            text = text.split("\n",1)[1].rsplit("```",1)[0].strip()
-        report = validate_report(json.loads(text),data["evidence"],charts,goal)
+        report = request_report(model,data,charts)
         selected = {key:charts[key] for key in report["recommended_charts"]}
         table.put_item(Item=dict(key,kind="report",date=end,start=start,period=period,report=report,charts=selected),
                        ConditionExpression="#expiry = :lease",ExpressionAttributeNames={"#expiry":"lease"},
