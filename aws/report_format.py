@@ -88,14 +88,82 @@ def validate_report(report, evidence, chart_ids, goal):
     return report
 
 
+def report_text(value, limit):
+    if not isinstance(value,str):
+        return ""
+    value = value.strip()
+    return value if len(value) <= limit else value[:limit-1].rstrip()+"…"
+
+
+def normalize_block(value, evidence, title=None):
+    if isinstance(value,str):
+        value = {"text":value}
+    if not isinstance(value,dict):
+        return None
+    text = report_text(value.get("text"),360)
+    if not text:
+        return None
+    ids = value.get("evidence_ids",[])
+    if isinstance(ids,str):
+        ids = [ids]
+    if not isinstance(ids,list) or any(not isinstance(k,str) or k not in evidence for k in ids):
+        return None
+    block = {"text":text,"evidence_ids":list(dict.fromkeys(k for k in ids if isinstance(k,str) and k in evidence))[:5]}
+    if title:
+        block["title"] = report_text(value.get("title"),90) or title
+    return block
+
+
 def parse_report(text, data, charts):
     if text.startswith("```") and text.endswith("```") and "\n" in text:
         text = text.split("\n",1)[1].rsplit("```",1)[0].strip()
     report = json.loads(text)
-    if isinstance(report, dict):
-        for section in SECTIONS + ["recommended_charts"]:
-            report.setdefault(section, [])
-    return validate_report(report,data["evidence"],charts,data["bodyGoal"])
+    if not isinstance(report,dict):
+        raise ValueError("Expected report object")
+    evidence = data["evidence"]
+    goal = data["bodyGoal"]
+    progress = report.get("goal_progress")
+    progress = progress if isinstance(progress,dict) else {"assessment":progress}
+    status = progress.get("status")
+    if goal is None:
+        status = "no_goal_set"
+        assessment = {"text":"No body goal was set for this review.","evidence_ids":[]}
+    else:
+        if status not in STATUSES or status == "no_goal_set":
+            status = "insufficient_data"
+        assessment = normalize_block(progress.get("assessment"),evidence)
+        if not assessment:
+            status = "insufficient_data"
+            assessment = {"text":"This review could not assess progress toward your goal.","evidence_ids":[]}
+    summary_block = normalize_block(report.get("summary"),evidence)
+    if not summary_block:
+        raise ValueError("Missing summary text or invalid summary evidence")
+    normalized = {"summary":summary_block,
+                  "goal_progress":{"status":status,"assessment":assessment}}
+    for section in SECTIONS:
+        entries = report.get(section,[])
+        if not isinstance(entries,list):
+            entries = [entries]
+        cards = (normalize_block(entry,evidence,section.replace("_"," ").capitalize()) for entry in entries[:12])
+        normalized[section] = [card for card in cards if card][:3]
+    selected = report.get("recommended_charts",[])
+    normalized["recommended_charts"] = list(dict.fromkeys(
+        key for key in selected if isinstance(key,str) and key in charts))[:3] if isinstance(selected,list) else []
+    return validate_report(normalized,evidence,charts,goal)
+
+
+def metrics_fallback(data, charts):
+    counts = data["evidence"]["coverage"]["current"]
+    labels = {"workout":"Strength sessions","run":"Runs","weight":"Weight readings","measure":"Measurement check-ins",
+              "water":"Water entries","supplement":"Supplement entries","meal":"Meal notes"}
+    activity = " · ".join(f"{label}: {counts[key]}" for key,label in labels.items() if counts.get(key))
+    raw = {"summary":{"text":"AI review unavailable. Logged totals for this period — "+activity,
+                      "evidence_ids":["coverage"]},
+           "highlights":[{"title":fact["lift"]+" personal record",
+                          "text":f"{fact['result']['kg']:g} kg, up from {fact['previousBest']['kg']:g} kg.",
+                          "evidence_ids":[key]} for key,fact in data["evidence"].items() if key.startswith("pr.")][:3],
+           "recommended_charts":list(charts)[:3]}
+    return parse_report(json.dumps(raw),data,charts)
 
 
 def request_report(model, data, charts):
@@ -119,4 +187,5 @@ def request_report(model, data, charts):
             system += ("\nThe previous response was rejected: "+reason+
                        ". Return only one JSON object. Include all required properties. "
                        "Use exact enum strings and short text. Use empty arrays when unsure.")
-    raise ValueError("Bedrock returned invalid report data twice")
+    print("Saving logged totals after two rejected AI responses")
+    return metrics_fallback(data,charts)
