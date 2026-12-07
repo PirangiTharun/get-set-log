@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import os
 import time
+import traceback
 import uuid
 from collections import Counter, defaultdict
 from zoneinfo import ZoneInfo
@@ -63,7 +64,7 @@ def summary(items):
                 totals["sets"] += len(exercise["sets"])
                 if exercise["mode"] == "load":
                     sets = exercise["sets"]
-                    totals["volumeKg"] += sum(float(s["weight"])*s["reps"] for s in sets)
+                    totals["volumeKg"] += sum(float(s["weight"])*int(s["reps"]) for s in sets)
                     best[name].append(max(float(s["weight"]) for s in sets))
         elif kind == "run":
             runs.append([day, float(row["km"]), int(row["seconds"])])
@@ -206,7 +207,8 @@ def handler(event, context):
                 try:
                     generate(table, model, sub, event["period"], bounds)
                 except Exception as error:
-                    print(type(error).__name__,getattr(error,"response",{}).get("Error",{}).get("Code",""))
+                    print(type(error).__name__,getattr(error,"response",{}).get("Error",{}).get("Code",""),
+                          [(frame.name,frame.lineno) for frame in traceback.extract_tb(error.__traceback__)])
                     failed += 1
     if failed:
         raise RuntimeError("Some reports failed. Retry incomplete reports.")
