@@ -150,39 +150,59 @@ def build_payload(workouts, journal, goal, period, bounds):
             "bodyGoal":goal,"evidence":evidence,"availableCharts":charts}, charts
 
 
-def generate(table, model, user, period, bounds):
+def is_fallback(report):
+    return report.get("summary",{}).get("text","").startswith("AI review unavailable. Logged totals for this period")
+
+
+def generate(table, model, user, period, bounds, retry_fallback=False):
     previous, start, end = bounds
     owner = "journal#" + user
     key = {"owner":owner, "id":str(uuid.uuid5(uuid.NAMESPACE_URL, owner + period + start))}
-    existing = table.get_item(Key=key, ConsistentRead=True).get("Item")
-    if existing and (existing.get("text") or existing.get("report")):
-        return
+    existing = table.get_item(Key=key, ConsistentRead=True).get("Item",{})
+    if retry_fallback:
+        if existing.get("date") != end or not is_fallback(existing.get("report",{})):
+            return "skipped"
+    elif existing.get("text") or existing.get("report"):
+        return "skipped"
     item = table.get_item(Key={"owner":owner,"id":"00000000-0000-4000-8000-000000000001"},
                           ConsistentRead=True).get("Item", {})
     goal = {k:float(item[k]) if k in ("heightCm","startingKg") else item[k]
             for k in ("heightCm","startingKg","gender","goal") if k in item} or None
     data, charts = build_payload(list(rows(table,user)),list(rows(table,owner)),goal,period,bounds)
     if not data:
-        return
+        return "empty"
     now = int(time.time())
     lock = dict(key, kind="report", date=end, start=start, period=period, lease=now+150)
+    condition = "attribute_not_exists(id) OR #expiry < :now"
+    names, values = {"#expiry":"lease"}, {":now":now}
+    if retry_fallback:
+        # Keep the old review readable, even during a timeout or concurrent retry.
+        lock = dict(existing,lease=now+150)
+        condition = "#report = :old AND (attribute_not_exists(#expiry) OR #expiry < :now)"
+        names["#report"] = "report"
+        values[":old"] = existing["report"]
     try:
-        table.put_item(Item=lock, ConditionExpression="attribute_not_exists(id) OR #expiry < :now",
-                       ExpressionAttributeNames={"#expiry":"lease"},
-                       ExpressionAttributeValues={":now":now})
+        table.put_item(Item=lock,ConditionExpression=condition,
+                       ExpressionAttributeNames=names,ExpressionAttributeValues=values)
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return
+            return "skipped"
         raise
+    guard = dict(ConditionExpression="#expiry = :lease",ExpressionAttributeNames={"#expiry":"lease"},
+                 ExpressionAttributeValues={":lease":lock["lease"]})
+    existing.pop("lease",None)
     try:
         report = request_report(model,data,charts)
         selected = {key:charts[key] for key in report["recommended_charts"]}
-        table.put_item(Item=dict(key,kind="report",date=end,start=start,period=period,report=report,charts=selected),
-                       ConditionExpression="#expiry = :lease",ExpressionAttributeNames={"#expiry":"lease"},
-                       ExpressionAttributeValues={":lease":lock["lease"]})
+        saved = dict(key,kind="report",date=end,start=start,period=period,report=report,charts=selected)
+        fallback = is_fallback(report)
+        table.put_item(Item=existing if retry_fallback and fallback else saved,**guard)
+        return "fallback" if fallback else "ai"
     except Exception:
-        table.delete_item(Key=key,ConditionExpression="#expiry = :lease",ExpressionAttributeNames={"#expiry":"lease"},
-                          ExpressionAttributeValues={":lease":lock["lease"]})
+        if retry_fallback:
+            table.put_item(Item=existing,**guard)
+        else:
+            table.delete_item(Key=key,**guard)
         raise
 
 
@@ -193,15 +213,19 @@ def handler(event, context):
     model = boto3.client("bedrock-runtime")
     pages = boto3.client("cognito-idp").get_paginator("list_users")
     failed = 0
+    results = Counter()
     for page in pages.paginate(UserPoolId=os.environ["POOL_ID"]):
         for user in page["Users"]:
             if user["Enabled"] and user["UserStatus"] == "CONFIRMED":
                 sub = next(a["Value"] for a in user["Attributes"] if a["Name"]=="sub")
                 try:
-                    generate(table, model, sub, event["period"], bounds)
+                    result = generate(table, model, sub, event["period"], bounds,event.get("retryFallback") is True)
+                    results[result] += 1
                 except Exception as error:
                     print(type(error).__name__,getattr(error,"response",{}).get("Error",{}).get("Code",""),
                           [(frame.name,frame.lineno) for frame in traceback.extract_tb(error.__traceback__)])
                     failed += 1
+    print("Report results",dict(results))
     if failed:
         raise RuntimeError("Some reports failed. Retry incomplete reports.")
+    return dict(results)
